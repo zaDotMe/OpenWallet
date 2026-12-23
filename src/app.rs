@@ -134,9 +134,19 @@ impl App {
         }
         self.flush_hunter();
         if let Some((addr, rx)) = &self.info_rx {
-            if let Ok(info) = rx.try_recv() {
-                self.info_cache.insert(addr.clone(), info);
-                self.info_rx = None;
+            match rx.try_recv() {
+                Ok(info) => {
+                    self.info_cache.insert(addr.clone(), info);
+                    self.info_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.info_cache.insert(
+                        addr.clone(),
+                        crate::chaininfo::WalletInfo { error: Some("gagal memuat info".into()), ..Default::default() },
+                    );
+                    self.info_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
         if let Some((at, content)) = self.clip_clear.clone() {
@@ -183,7 +193,7 @@ impl App {
 
     pub fn lock_now(&mut self) {
         use zeroize::Zeroize;
-        if let Some(h) = self.hunter.as_mut() {
+        if let Some(mut h) = self.hunter.take() {
             h.cancel();
         }
         if let Some((_, content)) = self.clip_clear.clone() {
@@ -296,6 +306,8 @@ impl App {
                 return;
             }
             self.network = self.network.toggle();
+            self.info_cache.clear();
+            self.info_rx = None;
             self.toast(&format!("jaringan: {}", self.network.label()), false);
             return;
         }
@@ -563,6 +575,7 @@ impl App {
                     Ok(txid) => {
                         *result = Some(txid);
                         *confirm = false;
+                        *error = None;
                     }
                     Err(e) => *error = Some(e),
                 },
@@ -581,7 +594,9 @@ impl App {
                     _ => {}
                 },
                 KeyCode::Enter => {
-                    if *confirm {
+                    if result.is_some() {
+                        keep = false;
+                    } else if *confirm {
                         if !self.network.testnet() {
                             *error = Some("MAINNET: tekan y untuk benar-benar mengirim".into());
                         } else {
@@ -609,7 +624,7 @@ impl App {
                 _ => {}
             },
             Dialog::ConfirmReset { error } => match key.code {
-                KeyCode::Char('y') | KeyCode::Enter => match vault::set_aside(&vault::vault_path()) {
+                KeyCode::Char('y') => match vault::set_aside(&vault::vault_path()) {
                     Ok(dest) => {
                         let name = dest
                             .file_name()
@@ -650,6 +665,7 @@ impl App {
 
     pub fn on_mouse(&mut self, m: crossterm::event::MouseEvent) {
         use crossterm::event::{MouseButton, MouseEventKind};
+        self.last_activity = Instant::now();
         if !matches!(self.dialog, Dialog::None) {
             return;
         }
@@ -820,7 +836,7 @@ impl App {
             KeyCode::Char('a') => self.activate_home(2),
             KeyCode::Char('v') => self.mode = Mode::Finder,
             KeyCode::Char('?') => self.dialog = Dialog::Help,
-            KeyCode::F(2) if vault::exists() => self.dialog = Dialog::ConfirmReset { error: None },
+            KeyCode::F(2) if vault::exists() && self.locked => self.dialog = Dialog::ConfirmReset { error: None },
             KeyCode::Char('q') => self.request_quit(),
             _ => {}
         }
@@ -896,8 +912,11 @@ impl App {
             KeyCode::Char('o') => {
                 if let Some(e) = self.entry() {
                     let url = explorer_url(e.chain, &e.address, self.network);
-                    open_url(&url);
-                    self.toast(&format!("Membuka {}", url), false);
+                    if open_url(&url) {
+                        self.toast(&format!("Membuka {}", url), false);
+                    } else {
+                        self.toast("Gagal membuka browser", true);
+                    }
                 }
             }
             KeyCode::Char('l') => {
@@ -988,6 +1007,10 @@ impl App {
                     return;
                 }
                 KeyCode::Char('y') => {
+                    if self.locked {
+                        self.toast("Buka vault dulu", true);
+                        return;
+                    }
                     if copy(&secret) {
                         self.clip_clear = Some((Instant::now(), secret.clone()));
                         self.toast("Secret dicopy · dihapus otomatis 30 detik", false);
@@ -999,8 +1022,11 @@ impl App {
                 KeyCode::Char('o') => {
                     let chain = all_chains()[self.chain_i].id;
                     let url = explorer_url(chain, &addr, self.network);
-                    open_url(&url);
-                    self.toast(&format!("Membuka {}", url), false);
+                    if open_url(&url) {
+                        self.toast(&format!("Membuka {}", url), false);
+                    } else {
+                        self.toast("Gagal membuka browser", true);
+                    }
                     return;
                 }
                 _ => {}
@@ -1044,7 +1070,7 @@ impl App {
                     }
                 }
             },
-            KeyCode::Char('m') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.ton_mnemonic = !self.ton_mnemonic;
             }
             KeyCode::Backspace => {
@@ -1053,7 +1079,7 @@ impl App {
                 }
             }
             KeyCode::Char('k') if key.modifiers.contains(KeyModifiers::CONTROL) => self.export_colab(),
-            KeyCode::Char(c) if self.field == Field::Prefix => {
+            KeyCode::Char(c) if self.field == Field::Prefix && c != 'q' => {
                 if self.prefix.len() < 16 {
                     let chain = all_chains()[self.chain_i].id;
                     if crypto::case_sensitive(chain) {
@@ -1511,7 +1537,7 @@ impl App {
         if matches!(spec.id, models::Chain::Ton | models::Chain::TonV4) {
             lines.push(Line::from(Span::styled(
                 format!(
-                    "           {} (ctrl+m ganti)",
+                    "           {} (ctrl+g ganti)",
                     if self.ton_mnemonic {
                         "mode mnemonic 24 kata (bisa diimpor Tonkeeper)"
                     } else {
@@ -1526,7 +1552,7 @@ impl App {
         ) {
             lines.push(Line::from(Span::styled(
                 format!(
-                    "           {} (ctrl+m ganti)",
+                    "           {} (ctrl+g ganti)",
                     if self.ton_mnemonic {
                         "mode mnemonic BIP39 24 kata (lebih lambat, bisa diimpor wallet)"
                     } else {
@@ -1722,7 +1748,8 @@ impl App {
                 }
                 if let Some(e) = error {
                     lines.push(Line::from(Span::styled(e.clone(), st(t.error))));
-                } else if *creating {
+                }
+                if *creating {
                     lines.push(Line::from(Span::styled("enter  lanjut   ·   tab  ganti field", st(t.muted))));
                 } else {
                     lines.push(Line::from(Span::styled("enter  buka vault   ·   F2  lupa password", st(t.muted))));
@@ -1922,10 +1949,10 @@ impl App {
                         Span::styled("✔ terkirim: ", st(t.success)),
                         Span::styled(truncate(txid, (inner.width as usize).saturating_sub(12)), st(t.success)),
                     ]));
-                    lines.push(Line::from(Span::styled("o buka explorer testnet", st(t.muted))));
+                    lines.push(Line::from(Span::styled("o buka explorer", st(t.muted))));
                 } else {
                     lines.push(Line::from(Span::styled(
-                        "enter lanjut/kirim · tab ganti field · khusus testnet",
+                        "enter lanjut/kirim · tab ganti field",
                         st(t.muted),
                     )));
                     if mainnet {
@@ -1990,7 +2017,7 @@ impl App {
             }
             Dialog::Help => {
                 let w = 64u16.min(area.width.saturating_sub(2));
-                let h = 19u16.min(area.height.saturating_sub(2));
+                let h = 22u16.min(area.height.saturating_sub(2));
                 let r = center(area, w, h);
                 put(f, Clear, r);
                 put(f, Block::default().style(ratatui::style::Style::default().bg(bg(t.bg_raised))), r);
@@ -1998,22 +2025,21 @@ impl App {
                 let rows: Vec<(&str, &str)> = vec![
                     ("enter", "buka vault / mulai / simpan"),
                     ("esc", "kembali / stop / batal"),
-                    ("q", "keluar (di Home) / tutup dialog"),
-                    ("↑↓ j k", "pilih wallet"),
-                    ("i / n", "import WIF / private key"),
-                    ("v", "vanity finder"),
+                    ("q", "keluar (2x) / tutup dialog"),
+                    ("↑↓ j k", "pilih wallet / menu"),
                     ("tab", "ganti field"),
                     ("← →", "ubah chain / threads"),
-                    ("s", "tampil/sembunyi secret"),
-                    ("c / y", "copy address / secret"),
-                    ("o", "buka explorer / NFT di browser"),
-                    ("i", "simpan hasil vanity ke vault"),
-                    ("t", "kirim (testnet)"),
-                    ("r", "muat ulang info wallet"),
-                    ("ctrl+k", "Colab notebook GPU (BTC)"),
-                    ("l", "kunci vault"),
-                    ("d", "hapus wallet (y = ya)"),
-                    ("ctrl+t", "ganti tema gelap/terang"),
+                    ("i", "impor / simpan hasil vanity"),
+                    ("a", "wallet otomatis"),
+                    ("v", "vanity finder"),
+                    ("c / y", "salin address / secret"),
+                    ("s", "tampilkan secret"),
+                    ("o / t", "buka explorer / kirim"),
+                    ("r", "muat info wallet"),
+                    ("l / d", "kunci vault / hapus"),
+                    ("ctrl+n / ctrl+g", "jaringan / mode mnemonic"),
+                    ("F2 / ctrl+k", "lupa password / notebook"),
+                    ("ctrl+t / ctrl+c", "tema / keluar langsung"),
                 ];
                 let mut lines = vec![
                     Line::from(vec![Span::styled("Keys", st_bold(t.text)), Span::styled("   esc tutup", st(t.muted))]),
@@ -2069,13 +2095,17 @@ fn clipboard_text() -> Option<String> {
 }
 
 /// Buka URL di browser default (lintas platform).
-pub fn open_url(url: &str) {
+pub fn open_url(url: &str) -> bool {
+    // hindari cmd /C start (rawan injeksi & jendela console)
     #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    let r = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn();
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).spawn();
+    let r = std::process::Command::new("open").arg(url).spawn();
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    r.is_ok()
 }
 
 /// Halaman explorer publik; untuk chain yang punya NFT langsung ke tab NFT-nya.
@@ -2240,6 +2270,9 @@ impl Drop for App {
             s.zeroize();
         }
         if let Some((_, s)) = self.clip_clear.as_mut() {
+            if clipboard_text().as_deref() == Some(s.as_str()) {
+                copy("");
+            }
             s.zeroize();
         }
     }
@@ -2515,6 +2548,31 @@ mod tests {
         a.on_key(KeyEvent::from(KeyCode::Char('i')));
         assert!(a.vault.entries.is_empty(), "terkunci tidak boleh menyimpan");
         assert!(a.last_found.is_some(), "hasil tetap ada");
+    }
+
+    #[test]
+    fn mainnet_send_requires_y() {
+        use crossterm::event::KeyCode;
+        let mut a = App::new();
+        a.network = models::Network::Mainnet;
+        a.dialog = Dialog::Send {
+            idx: 0,
+            to: "x".into(),
+            amount: "1".into(),
+            fee: "1".into(),
+            field: 3,
+            confirm: true,
+            error: None,
+            result: None,
+        };
+        a.on_key(KeyEvent::from(KeyCode::Enter));
+        match &a.dialog {
+            Dialog::Send { error, result, .. } => {
+                assert!(result.is_none());
+                assert!(error.as_deref().unwrap_or("").contains("MAINNET"));
+            }
+            _ => panic!("dialog harus tetap terbuka"),
+        }
     }
 
     #[test]

@@ -9,7 +9,7 @@
 [![ratatui](https://img.shields.io/badge/TUI-ratatui-7699fe)](https://ratatui.rs/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4?logo=windows&logoColor=white)](https://github.com/zaDotMe/OpenWallet)
-[![Release](https://img.shields.io/badge/release-v0.1.0-9ee77a)](https://github.com/zaDotMe/OpenWallet/releases/tag/v0.1.0)
+[![Release](https://img.shields.io/badge/release-v0.2.0-9ee77a)](https://github.com/zaDotMe/OpenWallet/releases/tag/v0.2.0)
 
 **Vault multi-chain di terminal: kunci tetap di tanganmu.**
 Tanpa akun · tanpa cloud · tanpa browser
@@ -52,12 +52,12 @@ cargo build --release
 | Bitcoin P2WPKH / Legacy / Taproot | `bc1q…` / `1…` / `bc1p…` | hex, WIF, BIP39 |
 | Ethereum / EVM | `0x…` | hex, BIP39 |
 | Solana | base58 | base58 64/32 B, seed hex, BIP39 |
-| Gram/TON W5 & v4r2 | `UQ…` | 24 kata TON, seed hex, base58 32 B |
+| Gram/TON W5 & v4r2 | `UQ…` (mainnet) / `0Q…` (testnet) | 24 kata TON, seed hex, base58 32 B |
 | Tron | `T…` | hex |
 | Litecoin / Legacy | `ltc1q…` / `L…` | hex, WIF |
 | Dogecoin | `D…` | hex, WIF |
 
-WIF harus cocok dengan chain dan jaringan · BIP39 12–24 kata untuk BTC/ETH/SOL.
+WIF harus cocok dengan chain dan jaringan · BIP39 12/15/18/21/24 kata untuk BTC/ETH/SOL.
 
 ## 📡 Kirim transaksi (testnet)
 
@@ -97,8 +97,8 @@ BTC · ETH Sepolia · SOL Devnet · Gram/TON · TRX Nile · LTC · DOGE
 | `d` | hapus wallet (`y` = ya) |
 | `ctrl+n` | ganti jaringan |
 | `F2` | lupa password: pindahkan vault lama, buat baru |
-| `ctrl+m` | mode mnemonic |
-| `ctrl+m` | mode mnemonic |
+| `ctrl+g` | mode mnemonic |
+| `ctrl+g` | mode mnemonic |
 | `ctrl+k` | buat notebook Colab |
 | `ctrl+t` | ganti tema |
 | `q` | keluar (2x dalam 2 detik) |
@@ -124,13 +124,13 @@ BTC · ETH Sepolia · SOL Devnet · Gram/TON · TRX Nile · LTC · DOGE
 cargo test
 ```
 
-40 tes jalan (+8 live/print yang di-ignore): vektor resmi BIP84/BIP86/BIP350, BIP39/BIP44/BIP32/SLIP-0010,
+45 tes jalan (+9 live/print yang di-ignore): vektor resmi BIP84/BIP86/BIP350, BIP39/BIP44/BIP32/SLIP-0010,
 EIP-55, WIF, TRON, Ed25519 RFC 8032, TON W5/v4r2/mnemonic (`@ton/core`, `@ton/crypto`, `@ton/ton`),
-BOC parser, enkripsi vault, render TUI 1x1–80x24, mouse, dan vanity BTC/SOL.
+BOC parser, enkripsi vault, render TUI 1x1, 5x3, 10x5, 20x6, 30x10, 100x32, mouse, dan vanity BTC/SOL.
 
 <div align="center">
 
-**[Release v0.1.0](https://github.com/zaDotMe/OpenWallet/releases/tag/v0.1.0)** · **[Semua repository](https://github.com/zaDotMe?tab=repositories)**
+**[Release v0.2.0](https://github.com/zaDotMe/OpenWallet/releases/tag/v0.2.0)** · **[Semua repository](https://github.com/zaDotMe?tab=repositories)**
 
 <sub>Cirebon, ID · Rust & Go · dibuat dengan OpenWallet + ratatui</sub>
 

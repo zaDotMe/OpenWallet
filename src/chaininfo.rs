@@ -63,8 +63,8 @@ pub fn fetch(chain: Chain, addr: &str, net: Network) -> WalletInfo {
         Chain::Sol => sol(addr, net),
         Chain::Ton | Chain::TonV4 => ton(addr, net),
         Chain::Trx => trx(addr, net),
-        Chain::LtcB32 | Chain::LtcLegacy => altcoin("LTCTEST", "LTC", addr),
-        Chain::Doge => altcoin("DOGETEST", "DOGE", addr),
+        Chain::LtcB32 | Chain::LtcLegacy => altcoin(if net.testnet() { "LTCTEST" } else { "LTC" }, "LTC", addr),
+        Chain::Doge => altcoin(if net.testnet() { "DOGETEST" } else { "DOGE" }, "DOGE", addr),
     };
     match res {
         Ok(mut i) => {

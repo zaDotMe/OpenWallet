@@ -377,7 +377,13 @@ pub fn key_from_bip39(chain: Chain, mnemonic: &str, net: Network) -> Option<[u8;
         return None;
     }
     let seed = bip39_seed(mnemonic);
-    let coin = if net.testnet() { 1 } else { 0 };
+    let coin = if net.testnet()
+        && matches!(chain, Chain::BtcB32 | Chain::BtcLegacy | Chain::BtcTaproot)
+    {
+        1
+    } else {
+        0
+    };
     let path: &[u32] = match chain {
         Chain::BtcB32 => &[84 + HARDENED, coin + HARDENED, HARDENED, 0, 0],
         Chain::BtcLegacy => &[44 + HARDENED, coin + HARDENED, HARDENED, 0, 0],

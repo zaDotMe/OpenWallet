@@ -61,6 +61,9 @@ pub fn parse_units(s: &str, decimals: usize) -> Result<u128, String> {
         Some((a, b)) => (a, b),
         None => (s, ""),
     };
+    if int.is_empty() && frac.is_empty() {
+        return Err("jumlah kosong".into());
+    }
     if frac.len() > decimals {
         return Err(format!("maksimal {} desimal", decimals));
     }
@@ -116,18 +119,19 @@ pub fn default_fee_label(chain: Chain) -> (&'static str, &'static str) {
 
 pub fn tx_explorer_url(chain: Chain, txid: &str, net: Network) -> String {
     match chain {
-        Chain::BtcB32 | Chain::BtcLegacy | Chain::BtcTaproot => {
-            match net {
-                Network::Signet => format!("https://mempool.space/signet/tx/{}", txid),
-                _ => format!("https://mempool.space/testnet4/tx/{}", txid),
-            }
-        }
+        Chain::BtcB32 | Chain::BtcLegacy | Chain::BtcTaproot => match net {
+            Network::Mainnet => format!("https://mempool.space/tx/{}", txid),
+            Network::Signet => format!("https://mempool.space/signet/tx/{}", txid),
+            Network::Testnet => format!("https://mempool.space/testnet4/tx/{}", txid),
+        },
         Chain::Eth => format!("https://sepolia.etherscan.io/tx/{}", txid),
         Chain::Sol => format!("https://solscan.io/tx/{}?cluster=devnet", txid),
         Chain::Ton | Chain::TonV4 => format!("https://testnet.tonviewer.com/transaction/{}", txid),
         Chain::Trx => format!("https://nile.tronscan.org/#/transaction/{}", txid),
-        Chain::LtcB32 | Chain::LtcLegacy => format!("https://chain.so/tx/LTCTEST/{}", txid),
-        Chain::Doge => format!("https://chain.so/tx/DOGETEST/{}", txid),
+        Chain::LtcB32 | Chain::LtcLegacy => {
+            format!("https://chain.so/tx/{}/{}", if net.testnet() { "LTCTEST" } else { "LTC" }, txid)
+        }
+        Chain::Doge => format!("https://chain.so/tx/{}/{}", if net.testnet() { "DOGETEST" } else { "DOGE" }, txid),
     }
 }
 
@@ -236,7 +240,7 @@ pub fn validate_destination(chain: Chain, addr: &str, net: Network) -> Result<()
         }
         Chain::Ton | Chain::TonV4 => {
             let (_, _, _, testnet) = ton_parse_friendly(a)?;
-            if testnet != net.testnet() {
+            if !a.contains(':') && testnet != net.testnet() {
                 return Err(format!(
                     "address TON ini {}, mode {}",
                     if testnet { "testnet" } else { "mainnet" },
@@ -559,6 +563,9 @@ fn send_eth(k: &[u8; 32], from: &str, to: &str, value_wei: u128, gas_gwei: u128,
     } else {
         gas_gwei
     };
+    if gas_price > 500_000_000_000 {
+        return Err("gas price terlalu tinggi (maks 500 gwei)".into());
+    }
     let chain_id = if net.testnet() { SEPOLIA_CHAIN_ID } else { MAINNET_CHAIN_ID };
     let raw = build_eth_tx(k, to, nonce, gas_price, 21_000, value_wei, chain_id)?;
     let res = eth_rpc(net, "eth_sendRawTransaction", serde_json::json!([raw]))?;
@@ -684,6 +691,13 @@ fn send_trx(k: &[u8; 32], from: &str, to: &str, sun: u64, net: Network) -> Resul
         .as_str()
         .ok_or("txID tidak ada di respons Tron")?
         .to_string();
+    // jangan blind-sign: txID harus sha256 dari raw_data_hex yang dikirim server
+    let raw_data = unsigned["raw_data_hex"].as_str().ok_or("raw_data_hex tidak ada")?;
+    let raw_bytes = crypto::from_hex(raw_data).ok_or("raw_data_hex tidak valid")?;
+    let digest: [u8; 32] = Sha256::digest(&raw_bytes).into();
+    if crypto::to_hex(&digest) != txid {
+        return Err("txID Tron tidak cocok dengan raw_data (server tidak tepercaya)".into());
+    }
     let sig_hex = sign_tron_txid(k, &txid)?;
     unsigned["signature"] = serde_json::json!([sig_hex]);
     let res = http_post_json(&format!("{}/wallet/broadcasttransaction", base), &unsigned)?;
@@ -1371,8 +1385,8 @@ mod tests {
     #[test]
     fn eth_sepolia_builds_and_signs() {
         let raw = build_eth_tx(&k1(), "0x000000000000000000000000000000000000dead", 0, 1_000_000_000, 21_000, 1000, SEPOLIA_CHAIN_ID).unwrap();
-        assert!(raw.starts_with("0xf8"));
-        assert!(raw.len() > 180);
+        // identik dengan ethers.js
+        assert_eq!(raw, "0xf86980843b9aca0082520894000000000000000000000000000000000000dead8203e8808401546d72a0602b6370e657265e11f20f3714ac29c99b1427dd90191d5dd2deff1b038ea41aa037884e8e9bc3b60e19316f3f850f73f5f5aaef4dfb7c9141e6268970dbc6d1a6");
     }
 
     #[test]

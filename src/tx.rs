@@ -47,9 +47,9 @@ pub fn build_tx(
     let mut total = 0u64;
     for u in utxos.iter().filter(|u| u.value > 0) {
         chosen.push(u.clone());
-        total += u.value;
-        let vsize = 10 + 68 * chosen.len() as u64 + 31 * 2 + 10;
-        if total >= amount + vsize * fee_rate {
+        total = total.saturating_add(u.value);
+        let vsize = 10u64.saturating_add(68u64.saturating_mul(chosen.len() as u64)).saturating_add(31 * 2).saturating_add(10);
+        if total >= amount.saturating_add(vsize.saturating_mul(fee_rate)) {
             break;
         }
     }
@@ -57,12 +57,12 @@ pub fn build_tx(
         return Err("tidak ada UTXO di address ini (saldo 0 atau belum tersinkron)".into());
     }
     let n_in = chosen.len() as u64;
-    let fee_change = (10 + 68 * n_in + 31 * 2) * fee_rate;
+    let fee_change = (10 + 68 * n_in + 31 * 2).saturating_mul(fee_rate);
     let mut outputs: Vec<TxOut> = vec![TxOut { value: Amount::from_sat(amount), script_pubkey: to_script }];
     if total as i128 - amount as i128 - fee_change as i128 >= 546 {
         let change = total - amount - fee_change;
         outputs.push(TxOut { value: Amount::from_sat(change), script_pubkey: from_script.clone() });
-    } else if total < amount + (10 + 68 * n_in + 31) * fee_rate {
+    } else if total < amount.saturating_add((10 + 68 * n_in + 31).saturating_mul(fee_rate)) {
         return Err(format!("saldo kurang: punya {} sat, butuh {} sat + fee", total, amount));
     }
 
@@ -106,7 +106,8 @@ pub fn build_tx(
 /// Jaringan efektif untuk sebuah address BTC: mainnet bila address mainnet,
 /// selain itu mengikuti pilihan user (testnet4 atau signet).
 pub fn effective_network(addr: &str, selected: Network) -> Network {
-    if addr.starts_with("tb1") || addr.starts_with('m') || addr.starts_with('n') || addr.starts_with('2') {
+    let a = addr.to_lowercase();
+    if a.starts_with("tb1") || a.starts_with('m') || a.starts_with('n') || a.starts_with('2') {
         match selected {
             Network::Signet => Network::Signet,
             _ => Network::Testnet,
@@ -155,8 +156,14 @@ pub fn fetch_utxos_net(addr: &str, selected: Network) -> Result<Vec<Utxo>, Strin
     Ok(out)
 }
 
+#[allow(dead_code)]
 pub fn fee_rate() -> Result<u64, String> {
-    let body = http_get("https://mempool.space/api/v1/fees/recommended")?;
+    fee_rate_net(Network::Mainnet)
+}
+
+pub fn fee_rate_net(net: Network) -> Result<u64, String> {
+    let base = esplora(net);
+    let body = http_get(&format!("{}/v1/fees/recommended", base))?;
     let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
     let fastest = v["fastestFee"].as_u64().unwrap_or(2);
     Ok(fastest.clamp(1, 1000))
@@ -195,8 +202,9 @@ pub fn require_network(addr: &str, selected: Network) -> Result<Network, String>
 
 /// Alur lengkap: ambil utxo + fee, bangun, tanda tangan, broadcast.
 pub fn send(k: &[u8; 32], from: &str, to: &str, amount: u64, fee_rate: u64, selected: Network) -> Result<String, String> {
-    let fee_rate = if fee_rate == 0 { self::fee_rate()? } else { fee_rate };
     let net = require_network(from, selected)?;
+    let fee_rate = if fee_rate == 0 { self::fee_rate_net(net)? } else { fee_rate };
+    require_network(to, selected).map_err(|e| format!("address tujuan: {}", e))?;
     let utxos = fetch_utxos_net(from, selected)?;
     if utxos.is_empty() {
         return Err("tidak ada UTXO terkonfirmasi di address ini".into());
@@ -276,6 +284,17 @@ mod tests {
         assert!(raw.contains("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"));
         // reject bad amount
         assert!(build_tx(&k, &from, &from, 10, 2, &[]).is_err());
+    }
+
+    #[test]
+    fn require_network_blocks_cross_network() {
+        use crate::models::Network;
+        let addr = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+        assert!(require_network(addr, Network::Testnet).is_err());
+        assert_eq!(require_network(addr, Network::Mainnet).unwrap(), Network::Mainnet);
+        let t = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
+        assert!(require_network(t, Network::Mainnet).is_err());
+        assert_eq!(require_network(t, Network::Testnet).unwrap(), Network::Testnet);
     }
 
     #[test]

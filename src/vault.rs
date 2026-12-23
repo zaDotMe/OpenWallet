@@ -185,6 +185,11 @@ pub fn save_at(path: &std::path::Path, vault: &Vault, pass: &str) -> Result<(), 
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
     }
     let txt = serde_json::to_string_pretty(&vf).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
@@ -192,6 +197,11 @@ pub fn save_at(path: &std::path::Path, vault: &Vault, pass: &str) -> Result<(), 
         let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
         f.write_all(txt.as_bytes()).map_err(|e| e.to_string())?;
         f.sync_all().map_err(|e| e.to_string())?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
     }
     if path.exists() {
         let _ = std::fs::copy(path, path.with_extension("json.bak"));
@@ -230,7 +240,7 @@ pub fn set_aside(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     std::fs::rename(path, &dest).map_err(|e| e.to_string())?;
     let bak = path.with_extension("json.bak");
     if bak.exists() {
-        let _ = std::fs::rename(&bak, dest.with_extension("bak"));
+        let _ = std::fs::rename(&bak, format!("{}.bak", dest.display()));
     }
     Ok(dest)
 }
@@ -319,6 +329,29 @@ mod tests {
         assert!(save_at(&path2, &Vault::default(), "").is_err());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         let _ = std::fs::remove_dir_all(path2.parent().unwrap());
+    }
+
+    #[test]
+    fn wrong_password_never_overwrites_and_aad_tamper() {
+        let path = tmp_path("tamper");
+        let mut v = Vault::default();
+        v.entries.push(Entry {
+            kind: Kind::Wallet,
+            name: "a".into(),
+            chain: Chain::BtcB32,
+            address: "bc1qaaa".into(),
+            secret: Some("s3cret".into()),
+            note: String::new(),
+        });
+        save_at(&path, &v, "password-123").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(save_at(&path, &v, "password-salah").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before, "file tidak boleh berubah");
+        // tamper metadata entry (nama) -> AAD tidak cocok -> dekripsi gagal
+        let txt = String::from_utf8(before).unwrap();
+        std::fs::write(&path, txt.replace("\"a\"", "\"hacker\"")).unwrap();
+        assert!(load_at(&path, "password-123").is_err());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
