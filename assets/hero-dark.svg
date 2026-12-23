@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="220" viewBox="0 0 960 220" role="img" aria-label="OpenWallet">
+  <rect width="960" height="220" fill="#080808"/>
+  <g font-family="Segoe UI, Inter, system-ui, sans-serif" text-anchor="middle">
+    <text x="480" y="96" font-size="60" font-weight="700" fill="#ffffff">Open<tspan fill="#7699fe">Wallet</tspan></text>
+    <text x="480" y="140" font-size="20" fill="#808080">Dompet multi-chain di terminal · Rust + ratatui</text>
+    <text x="480" y="176" font-size="13" fill="#5a5a5a" letter-spacing="2">VAULT LOKAL · 11 CHAIN · VANITY ADDRESS · TESTNET TRANSACTIONS</text>
+    <rect x="440" y="120" width="80" height="2" fill="#23344b"/>
+  </g>
+</svg>

@@ -1,42 +1,86 @@
-﻿# OpenWallet · OpenCode-style Wallet TUI
+﻿<div align="center">
 
-Wallet multi-chain di terminal, dibuat dengan Rust + ratatui. Desain visual mengikuti
-OpenCode TUI: palet gelap `#080808`, panel raised `#141414`, aksen biru `#7699fe`,
-logo block glyph, prompt bergaya `┃` rail, spinner braille.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+  <img src="assets/hero-light.svg" width="100%" alt="OpenWallet">
+</picture>
 
-## Fitur
+[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![ratatui](https://img.shields.io/badge/TUI-ratatui-7699fe)](https://ratatui.rs/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows-0078D4?logo=windows&logoColor=white)](https://github.com/zaDotMe/OpenWallet)
+[![Release](https://img.shields.io/badge/release-v0.1.0-9ee77a)](https://github.com/zaDotMe/OpenWallet/releases/tag/v0.1.0)
 
-- **Vault terenkripsi** di `~/.ocw/vault.json` (Argon2id 64 MiB + XChaCha20-Poly1305, AAD mengikat metadata entry, tulis atomik + backup `.bak`).
-- **11 chain**: Bitcoin (P2WPKH, Legacy, Taproot), EVM (ETH/BSC/Polygon/Base), Solana, Gram/TON (wallet W5 & v4r2), Tron, Litecoin (2 format), Dogecoin.
-- **Import WIF / private key / seed / mnemonic** per chain (WIF divalidasi per chain; BIP39 untuk BTC/ETH/SOL dengan path standar; TON 24 kata).
-- **Wallet otomatis**: generate kunci acak (mnemonic BIP39 untuk BTC/ETH/SOL, mnemonic TON untuk TON).
-- **Vanity finder** multi-thread: BTC/ETH/LTC/DOGE/TRX pakai point-addition batch (cepat), TON mendukung mode mnemonic yang bisa diimpor Tonkeeper.
-- **Buka explorer/NFT di browser** dari address terpilih.
-- Dukungan **mouse** (klik menu, wallet, chain, field; scroll daftar).
-- Tema gelap/terang (`Ctrl+T`), panic hook yang memulihkan terminal.
+**Vault multi-chain di terminal: kunci tetap di tanganmu.**
+Tanpa akun · tanpa cloud · tanpa browser
 
-Catatan: jaringan TON berganti nama tokennya menjadi **Gram** (Juni 2026). Alamat wallet
-diturunkan dari StateInit wallet W5R1 / v4r2 dan diverifikasi terhadap `@ton/core`/`@ton/ton`.
+</div>
 
-App ini adalah **pengelola kunci & address** (vault) dengan pengiriman transaksi **khusus testnet**.
-`Ctrl+N` berpindah jaringan (mainnet → testnet4 → signet), dan `t` di vault membuka dialog kirim;
-di mainnet aksi itu ditolak. Tersedia untuk BTC (rust-bitcoin), ETH Sepolia, SOL Devnet,
-Gram/TON Testnet (W5 & v4r2), TRX Nile, LTC & DOGE Testnet.
+OpenWallet adalah wallet manager berbasis TUI yang dibangun dengan Rust + ratatui. Satu vault
+terenkripsi untuk 11 chain, vanity address finder multithread, info wallet on-chain, dan
+pengiriman transaksi **khusus testnet** lewat API publik.
 
-⚠ Hasil vanity ditulis (termasuk secret) ke `ocw_found.txt` di folder aktif dalam bentuk plaintext.
-Pindahkan dananya, lalu hapus file itu.
+## ✨ Fitur
 
-## Build & jalan
+| | |
+|---|---|
+| 🔐 **Vault lokal** | Argon2id 64 MiB + XChaCha20-Poly1305, tulis atomik + backup |
+| ⛓️ **11 chain** | BTC (3 format), EVM, SOL, Gram/TON (W5 & v4r2), TRX, LTC (2), DOGE |
+| 📥 **Import fleksibel** | WIF, private key hex, seed, mnemonic BIP39, mnemonic TON 24 kata |
+| ✨ **Vanity finder** | Multithread, batch point-addition, mode raw / mnemonic |
+| 📊 **Info wallet** | Saldo, NFT, domain, dan riwayat transaksi dari API publik |
+| 📡 **Kirim (testnet)** | Konfirmasi ganda, guard mainnet |
+| 🖱️ **Mouse penuh** | Klik menu, wallet, chain, field, scroll daftar |
+| 🎨 **Tema** | Gelap/terang seketika dengan `Ctrl+T` |
+
+## 🚀 Mulai cepat (Windows)
 
 ```powershell
-cd oc-wallet
 cargo build --release
 .\target\release\ocw.exe
 ```
 
-Toolchain: `stable-x86_64-pc-windows-gnu` (rustup override di folder proyek ini).
+1. `enter` → buat vault (password minimal 8 karakter - **lupa password = dana hilang**).
+2. `Ctrl+N` → pindah jaringan: mainnet → testnet4 → signet.
+3. `i` import wallet · `a` wallet otomatis · `v` vanity finder.
+4. Pilih wallet → `t` untuk kirim (testnet) → `r` untuk muat info on-chain.
 
-## Keys
+## ⛓️ Chain & format import
+
+| Chain | Address | Import |
+|---|---|---|
+| Bitcoin P2WPKH / Legacy / Taproot | `bc1q…` / `1…` / `bc1p…` | hex, WIF, BIP39 |
+| Ethereum / EVM | `0x…` | hex, BIP39 |
+| Solana | base58 | base58 64/32 B, seed hex, BIP39 |
+| Gram/TON W5 & v4r2 | `UQ…` | 24 kata TON, seed hex, base58 32 B |
+| Tron | `T…` | hex |
+| Litecoin / Legacy | `ltc1q…` / `L…` | hex, WIF |
+| Dogecoin | `D…` | hex, WIF |
+
+WIF harus cocok dengan chain dan jaringan · BIP39 12–24 kata untuk BTC/ETH/SOL.
+
+## 📡 Kirim transaksi (testnet)
+
+Hanya di testnet/signet. `t` di vault → isi tujuan, jumlah, fee → **Enter** (review) →
+**`y`/Enter lagi** untuk broadcast. `o` membuka explorer setelah txid muncul.
+
+BTC · ETH Sepolia · SOL Devnet · Gram/TON · TRX Nile · LTC · DOGE
+
+> [!WARNING]
+> Mainnet diblokir by design. Aplikasi ini belum diaudit - jangan simpan dana besar.
+
+## ✨ Vanity address
+
+`v` di menu utama. `Ctrl+M` untuk ganti mode:
+
+- **raw key** - cepat; hasil berupa WIF/hex/seed mentah.
+- **mnemonic** - lebih lambat; hasil 24 kata yang bisa diimpor wallet (BIP39 untuk BTC/ETH/SOL, mnemonic TON untuk TON).
+
+> [!WARNING]
+> Hasil vanity ditulis plaintext (termasuk secret) ke `ocw_found.txt`. Pindahkan dananya lalu hapus file itu.
+
+<details>
+<summary><b>Keys lengkap</b></summary>
 
 | Tombol | Aksi |
 |---|---|
@@ -44,40 +88,46 @@ Toolchain: `stable-x86_64-pc-windows-gnu` (rustup override di folder proyek ini)
 | `i` | import WIF / private key / mnemonic |
 | `a` | wallet otomatis (generate address acak) |
 | `v` | vanity finder |
-| `↑↓` / `j k` | pilih wallet / menu |
-| mouse | klik menu, wallet, chain, field; scroll daftar |
 | `s` | tampil/sembunyi secret |
-| `c` / `y` | copy address / secret (clipboard dibersihkan otomatis 30 dtk) |
+| `c` / `y` | copy address / secret |
 | `o` | buka explorer / NFT di browser |
+| `t` | kirim (testnet) |
+| `r` | muat ulang info wallet |
 | `l` | kunci vault |
-| `d` | hapus wallet (`y` = ya, enter = batal) |
-| `tab` | ganti field |
-| `← →` | ubah chain / threads |
-| `esc` | kembali / stop |
-| `ctrl+m` | mode mnemonic TON (default) vs raw key |
-| `ctrl+k` | buat notebook Colab (`colab_vanity.ipynb`) |
+| `d` | hapus wallet (`y` = ya) |
+| `ctrl+n` | ganti jaringan |
+| `ctrl+m` | mode mnemonic |
+| `ctrl+k` | buat notebook Colab |
 | `ctrl+t` | ganti tema |
-| `alt+s` | tampilkan secret di dialog import |
-| `ctrl+c` | keluar langsung |
-| `q` | keluar (tekan 2x dalam 2 detik) |
+| `q` | keluar (2x dalam 2 detik) |
 
-## Format import
+</details>
 
-| Chain | Yang diterima |
-|---|---|
-| BTC / LTC / DOGE | hex 32 byte, WIF (prefix harus cocok), atau mnemonic BIP39 (BTC) |
-| EVM / Tron | hex 32 byte (`0x` opsional), mnemonic BIP39 (EVM) |
-| Solana | base58 keypair (64/32 byte, pubkey diverifikasi), seed hex, atau mnemonic BIP39 |
-| TON | 24 kata mnemonic TON, seed hex 32 byte, atau base58 32 byte |
+<details>
+<summary><b>Keamanan & penyimpanan</b></summary>
 
-## Tes
+- Vault: `~/.ocw/vault.json` (Argon2id + XChaCha20-Poly1305, AAD mengikat metadata entry).
+- Backup otomatis: `vault.json.bak` (ciphertext versi sebelumnya).
+- Secret di clipboard dibersihkan otomatis setelah 30 detik (best effort).
+- Kunci yang pernah muncul di chat/log harus dianggap bocor.
+- Binary Windows belum di-code-sign.
+
+</details>
+
+## 🧪 Tes
 
 ```powershell
 cargo test
 ```
 
-40 tes jalan (8 di-ignore: live broadcast/RPC dan speed probe): vektor resmi BIP84/BIP86/BIP350,
-BIP39/BIP44/BIP32/SLIP-0010, EIP-55, WIF, TRON, Ed25519 RFC 8032, TON CRC + alamat W5/v4r2 + mnemonic
-(vektor `@ton/core`, `@ton/crypto`, `@ton/ton`), BOC parser/hash, roundtrip + stabilitas salt +
-penolakan vault korup, render semua layar termasuk 1x1/5x3/10x5, navigasi keyboard, klik mouse,
-notebook Colab, dan pencarian vanity BTC/SOL.
+40 tes jalan (+8 live/print yang di-ignore): vektor resmi BIP84/BIP86/BIP350, BIP39/BIP44/BIP32/SLIP-0010,
+EIP-55, WIF, TRON, Ed25519 RFC 8032, TON W5/v4r2/mnemonic (`@ton/core`, `@ton/crypto`, `@ton/ton`),
+BOC parser, enkripsi vault, render TUI 1x1–80x24, mouse, dan vanity BTC/SOL.
+
+<div align="center">
+
+**[Release v0.1.0](https://github.com/zaDotMe/OpenWallet/releases/tag/v0.1.0)** · **[Semua repository](https://github.com/zaDotMe?tab=repositories)**
+
+<sub>Cirebon, ID · Rust & Go · dibuat dengan OpenWallet + ratatui</sub>
+
+</div>
