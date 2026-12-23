@@ -2799,6 +2799,8 @@ pub fn explorer_url(chain: models::Chain, addr: &str, net: models::Network) -> S
             Trx => format!("https://nile.tronscan.org/#/address/{}", addr),
             LtcB32 | LtcLegacy => format!("https://blockchair.com/litecoin-testnet/address/{}", addr),
             Doge => format!("https://blockchair.com/dogecoin-testnet/address/{}", addr),
+            Cosmos => format!("https://explorer.theta-testnet.polypore.xyz/accounts/{}", addr),
+            Xrp => format!("https://test.bithomp.com/explorer/{}", addr),
         };
     }
     match chain {
@@ -2809,6 +2811,8 @@ pub fn explorer_url(chain: models::Chain, addr: &str, net: models::Network) -> S
         Trx => format!("https://tronscan.org/#/address/{}", addr),
         LtcB32 | LtcLegacy => format!("https://litecoinspace.org/address/{}", addr),
         Doge => format!("https://dogechain.info/address/{}", addr),
+        Cosmos => format!("https://atomscan.com/cosmos/accounts/{}", addr),
+        Xrp => format!("https://xrpscan.com/account/{}", addr),
     }
 }
 
@@ -2842,6 +2846,8 @@ pub fn py_chain(chain: models::Chain) -> &'static str {
         LtcB32 => "ltc_b32",
         LtcLegacy => "ltc_legacy",
         Doge => "doge",
+        Cosmos => "cosmos",
+        Xrp => "xrp",
     }
 }
 
@@ -2989,6 +2995,8 @@ fn importer_hint(chain: models::Chain) -> &'static str {
         Sol => "Phantom (private key base58)",
         Ton | TonV4 => "wallet TON yang menerima raw key (Tonkeeper: mnemonic 24 kata)",
         Trx => "TronLink (private key hex)",
+        Cosmos => "Keplr / Leap (mnemonic BIP39 atau private key hex)",
+        Xrp => "Xaman / XRPL wallet (family seed atau private key hex)",
     }
 }
 

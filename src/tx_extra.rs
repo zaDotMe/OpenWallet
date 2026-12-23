@@ -102,6 +102,8 @@ pub fn unit_label(chain: Chain) -> &'static str {
         Chain::Trx => "TRX",
         Chain::LtcB32 | Chain::LtcLegacy => "LTC",
         Chain::Doge => "DOGE",
+        Chain::Cosmos => "ATOM",
+        Chain::Xrp => "XRP",
     }
 }
 
@@ -114,6 +116,8 @@ pub fn default_fee_label(chain: Chain) -> (&'static str, &'static str) {
         Chain::Trx => ("0", "auto"),
         Chain::LtcB32 | Chain::LtcLegacy => ("2", "lit/vB"),
         Chain::Doge => ("1", "DOGE"),
+        Chain::Cosmos => ("0.0025", "ATOM"),
+        Chain::Xrp => ("12", "drop"),
     }
 }
 
@@ -132,6 +136,20 @@ pub fn tx_explorer_url(chain: Chain, txid: &str, net: Network) -> String {
             format!("https://chain.so/tx/{}/{}", if net.testnet() { "LTCTEST" } else { "LTC" }, txid)
         }
         Chain::Doge => format!("https://chain.so/tx/{}/{}", if net.testnet() { "DOGETEST" } else { "DOGE" }, txid),
+        Chain::Cosmos => {
+            if net.testnet() {
+                format!("https://explorer.theta-testnet.polypore.xyz/transactions/{}", txid)
+            } else {
+                format!("https://www.mintscan.io/cosmos/tx/{}", txid)
+            }
+        }
+        Chain::Xrp => {
+            if net.testnet() {
+                format!("https://test.bithomp.com/explorer/{}", txid)
+            } else {
+                format!("https://xrpscan.com/tx/{}", txid)
+            }
+        }
     }
 }
 
@@ -201,6 +219,8 @@ pub fn send_testnet(
             let fee = tx::btc_to_sats(if fee_str.trim().is_empty() { "1" } else { fee_str })?;
             send_doge(k, from, to, koinu, fee, net)
         }
+        Chain::Cosmos => Err("kirim Cosmos belum didukung di versi ini".into()),
+        Chain::Xrp => Err("kirim XRP belum didukung di versi ini".into()),
         Chain::Ton | Chain::TonV4 => {
             let nano = parse_units(amount_str, 9)?;
             if nano > u64::MAX as u128 {
@@ -257,6 +277,16 @@ pub fn validate_destination(chain: Chain, addr: &str, net: Network) -> Result<()
         Chain::LtcB32 | Chain::LtcLegacy | Chain::Doge => {
             if crypto::b58check_decode(a).is_none() && crypto::bech32_decode(a).is_none() {
                 return Err("address LTC/DOGE tidak valid".into());
+            }
+        }
+        Chain::Cosmos => {
+            if !a.starts_with(crypto::base_for(chain, net)) || !crypto::bech32_verify(a) {
+                return Err("address Cosmos tidak valid (cosmos1... bech32)".into());
+            }
+        }
+        Chain::Xrp => {
+            if !crypto::xrp_valid(a) {
+                return Err("address XRP tidak valid (checksum/base58 Ripple)".into());
             }
         }
     }

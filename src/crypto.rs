@@ -65,8 +65,10 @@ fn sha256d(b: &[u8]) -> [u8; 32] {
 // ---------------- base58 ----------------
 
 pub const B58: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+/// Alfabet base58 milik XRP Ledger - karena itu semua address klasik diawali 'r'.
+pub const XRP_ALPHABET: &[u8; 58] = b"rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz";
 
-pub fn b58encode(data: &[u8]) -> String {
+pub fn b58encode_alpha(data: &[u8], alphabet: &[u8; 58]) -> String {
     let zeros = data.iter().take_while(|b| **b == 0).count();
     let mut digits: Vec<u8> = Vec::new();
     for &byte in &data[zeros..] {
@@ -83,22 +85,27 @@ pub fn b58encode(data: &[u8]) -> String {
     }
     let mut s = String::with_capacity(zeros + digits.len());
     for _ in 0..zeros {
-        s.push('1');
+        s.push(alphabet[0] as char);
     }
     for d in digits.iter().rev() {
-        s.push(B58[*d as usize] as char);
+        s.push(alphabet[*d as usize] as char);
     }
     s
 }
 
-pub fn b58decode(s: &str) -> Option<Vec<u8>> {
-    let ones = s.chars().take_while(|c| *c == '1').count();
+pub fn b58encode(data: &[u8]) -> String {
+    b58encode_alpha(data, B58)
+}
+
+pub fn b58decode_alpha(s: &str, alphabet: &[u8; 58]) -> Option<Vec<u8>> {
+    let zero = alphabet[0] as char;
+    let zeros = s.chars().take_while(|c| *c == zero).count();
     let mut bytes: Vec<u8> = Vec::new();
-    for c in s.chars().skip(ones) {
+    for c in s.chars().skip(zeros) {
         if !c.is_ascii() {
             return None;
         }
-        let val = B58.iter().position(|b| *b == c as u8)? as u32;
+        let val = alphabet.iter().position(|b| *b == c as u8)? as u32;
         let mut carry = val;
         for b in bytes.iter_mut() {
             carry += (*b as u32) * 58;
@@ -110,9 +117,13 @@ pub fn b58decode(s: &str) -> Option<Vec<u8>> {
             carry >>= 8;
         }
     }
-    let mut out = vec![0u8; ones];
+    let mut out = vec![0u8; zeros];
     out.extend(bytes.iter().rev());
     Some(out)
+}
+
+pub fn b58decode(s: &str) -> Option<Vec<u8>> {
+    b58decode_alpha(s, B58)
 }
 
 pub fn b58check(payload: &[u8]) -> String {
@@ -133,8 +144,21 @@ pub fn b58check_decode(s: &str) -> Option<Vec<u8>> {
     Some(payload.to_vec())
 }
 
-// ---------------- bech32 ----------------
+pub fn xrp_address(h160: &[u8]) -> String {
+    let mut d = vec![0x00];
+    d.extend_from_slice(h160);
+    d.extend_from_slice(&sha256d(&d)[..4]);
+    b58encode_alpha(&d, XRP_ALPHABET)
+}
 
+pub fn xrp_valid(a: &str) -> bool {
+    match b58decode_alpha(a, XRP_ALPHABET) {
+        Some(d) if d.len() == 25 && d[0] == 0 => sha256d(&d[..21])[..4] == d[21..25],
+        _ => false,
+    }
+}
+
+// ---------------- bech32 ----------------
 const CHARSET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 
 fn polymod(values: &[u8]) -> u32 {
@@ -201,6 +225,38 @@ pub fn segwit_addr(hrp: &str, witver: u8, prog: &[u8], bech32m: bool) -> String 
         s.push(CHARSET[((pm >> (5 * (5 - i))) & 31) as usize] as char);
     }
     s
+}
+
+/// bech32 generik (BIP-173) untuk address akun, mis. Cosmos: hrp + hash160.
+pub fn bech32_encode(hrp: &str, data: &[u8]) -> String {
+    let data5 = convertbits(data, 8, 5, true);
+    let mut values = hrp_expand(hrp);
+    values.extend(&data5);
+    values.extend([0u8; 6]);
+    let pm = polymod(&values) ^ 1;
+    let mut s = String::from(hrp);
+    s.push('1');
+    for d in &data5 {
+        s.push(CHARSET[*d as usize] as char);
+    }
+    for i in 0..6 {
+        s.push(CHARSET[((pm >> (5 * (5 - i))) & 31) as usize] as char);
+    }
+    s
+}
+
+/// Verifikasi checksum bech32 (BIP-173) untuk address akun.
+pub fn bech32_verify(s: &str) -> bool {
+    let Some(pos) = s.rfind('1') else { return false };
+    if pos == 0 || pos + 7 > s.len() || s.len() > 90 {
+        return false;
+    }
+    let mut values = hrp_expand(&s[..pos]);
+    for c in s[pos + 1..].chars() {
+        let Some(v) = CHARSET.iter().position(|b| *b == c as u8) else { return false };
+        values.push(v as u8);
+    }
+    polymod(&values) == 1
 }
 
 #[allow(dead_code)]
@@ -386,6 +442,8 @@ pub fn bip39_supported(chain: Chain) -> bool {
             | Chain::LtcB32
             | Chain::LtcLegacy
             | Chain::Doge
+            | Chain::Cosmos
+            | Chain::Xrp
     )
 }
 
@@ -409,6 +467,8 @@ pub fn key_from_bip39(chain: Chain, mnemonic: &str, net: Network) -> Option<[u8;
         Chain::LtcB32 => &[84 + HARDENED, ltc_coin + HARDENED, HARDENED, 0, 0],
         Chain::LtcLegacy => &[44 + HARDENED, ltc_coin + HARDENED, HARDENED, 0, 0],
         Chain::Doge => &[44 + HARDENED, doge_coin + HARDENED, HARDENED, 0, 0],
+        Chain::Cosmos => &[44 + HARDENED, 118 + HARDENED, HARDENED, 0, 0],
+        Chain::Xrp => &[44 + HARDENED, 144 + HARDENED, HARDENED, 0, 0],
     };
     if matches!(chain, Chain::Sol | Chain::Ton | Chain::TonV4) {
         let (mut k, mut c) = slip10_master(&seed);
@@ -637,6 +697,8 @@ pub fn address_from_point(chain: Chain, x: &[u8; 32], y: &[u8; 32], net: Network
         Chain::LtcB32 => segwit_addr(bech32_hrp(chain, net), 0, &hash160(&comp), false),
         Chain::LtcLegacy => p2pkh(p2pkh_version(chain, net), &hash160(&comp)),
         Chain::Doge => p2pkh(p2pkh_version(chain, net), &hash160(&comp)),
+        Chain::Cosmos => bech32_encode("cosmos", &hash160(&comp)),
+        Chain::Xrp => xrp_address(&hash160(&comp)),
         _ => return None,
     };
     if a.is_empty() {
@@ -1050,12 +1112,13 @@ pub fn validate_target(chain: Chain, prefix: &str) -> Result<(), String> {
     let spec = crate::models::chain_spec(chain);
     let prefix = if case_sensitive(chain) { prefix.to_string() } else { prefix.to_lowercase() };
     let allowed: &str = match chain {
-        Chain::BtcB32 | Chain::BtcTaproot | Chain::LtcB32 => "qpzry9x8gf2tvdw0s3jn54khce6mua7l",
+        Chain::BtcB32 | Chain::BtcTaproot | Chain::LtcB32 | Chain::Cosmos => "qpzry9x8gf2tvdw0s3jn54khce6mua7l",
         Chain::Eth => "0123456789abcdef",
         Chain::Ton | Chain::TonV4 => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
         Chain::BtcLegacy | Chain::Trx | Chain::LtcLegacy | Chain::Doge | Chain::Sol => {
             "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
         }
+        Chain::Xrp => "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz",
     };
     if prefix.is_empty() {
         return Err("prefix kosong".into());
@@ -1081,7 +1144,13 @@ pub fn target_for(chain: Chain, prefix: &str, net: Network) -> String {
 /// chain lain satu bentuk tetap.
 pub fn header_choices(chain: Chain, net: Network) -> Vec<&'static str> {
     match chain {
-        Chain::Ton | Chain::TonV4 => vec!["UQ", "EQ", "kQ", "0Q"],
+        Chain::Ton | Chain::TonV4 => {
+            if net.testnet() {
+                vec!["kQ", "0Q"]
+            } else {
+                vec!["UQ", "EQ"]
+            }
+        }
         _ => vec![base_for(chain, net)],
     }
 }
@@ -1096,7 +1165,7 @@ pub fn target_with_header(chain: Chain, header: &str, prefix: &str, _net: Networ
 }
 
 pub fn case_sensitive(chain: Chain) -> bool {
-    !matches!(chain, Chain::BtcB32 | Chain::BtcTaproot | Chain::Eth | Chain::LtcB32)
+    !matches!(chain, Chain::BtcB32 | Chain::BtcTaproot | Chain::Eth | Chain::LtcB32 | Chain::Cosmos)
 }
 
 pub fn wif_prefix(chain: Chain, net: Network) -> u8 {
@@ -1121,6 +1190,14 @@ mod tests {
         let mut k = [0u8; 32];
         k[31] = 1;
         k
+    }
+
+    #[test]
+    fn bech32_bip173_vector() {
+        // vektor resmi BIP-173
+        assert_eq!(bech32_encode("a", &[]), "a12uel5l");
+        assert!(bech32_verify("a12uel5l"));
+        assert!(!bech32_verify("a12uel5m"));
     }
 
     #[test]

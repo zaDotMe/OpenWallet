@@ -77,6 +77,8 @@ pub enum Chain {
     LtcB32,
     LtcLegacy,
     Doge,
+    Cosmos,
+    Xrp,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -131,6 +133,8 @@ pub const CHAINS: &[ChainSpec] = &[
     ChainSpec { id: Chain::LtcB32, key: "ltc", title: "Litecoin", family: "secp256k1", base: "ltc1q", accent_light: (89, 99, 110), accent_dark: (145, 152, 161), warning: None, symbol: "Ł" },
     ChainSpec { id: Chain::LtcLegacy, key: "ltc-legacy", title: "Litecoin Legacy", family: "secp256k1", base: "L", accent_light: (89, 99, 110), accent_dark: (145, 152, 161), warning: None, symbol: "Ł" },
     ChainSpec { id: Chain::Doge, key: "doge", title: "Dogecoin", family: "secp256k1", base: "D", accent_light: (154, 103, 0), accent_dark: (210, 153, 34), warning: None, symbol: "Ð" },
+    ChainSpec { id: Chain::Cosmos, key: "cosmos", title: "Cosmos", family: "secp256k1", base: "cosmos1", accent_light: (191, 57, 137), accent_dark: (247, 120, 186), warning: None, symbol: "⚛" },
+    ChainSpec { id: Chain::Xrp, key: "xrp", title: "XRP Ledger", family: "secp256k1", base: "r", accent_light: (89, 99, 110), accent_dark: (145, 152, 161), warning: None, symbol: "✕" },
 ];
 
 impl ChainSpec {

@@ -65,6 +65,8 @@ pub fn fetch(chain: Chain, addr: &str, net: Network) -> WalletInfo {
         Chain::Trx => trx(addr, net),
         Chain::LtcB32 | Chain::LtcLegacy => altcoin(if net.testnet() { "LTCTEST" } else { "LTC" }, "LTC", addr),
         Chain::Doge => altcoin(if net.testnet() { "DOGETEST" } else { "DOGE" }, "DOGE", addr),
+        Chain::Cosmos => cosmos(addr, net),
+        Chain::Xrp => xrp(addr, net),
     };
     match res {
         Ok(mut i) => {
@@ -73,6 +75,45 @@ pub fn fetch(chain: Chain, addr: &str, net: Network) -> WalletInfo {
         }
         Err(e) => WalletInfo { error: Some(e), ..Default::default() },
     }
+}
+
+fn xrp(addr: &str, net: Network) -> Result<WalletInfo, String> {
+    let base = crate::models::endpoint(
+        "OCW_XRP_API",
+        if net.testnet() { "https://s.altnet.rippletest.net:51234" } else { "https://s1.ripple.com:51234" },
+    );
+    let body = serde_json::json!({
+        "method": "account_info",
+        "params": [{ "account": addr, "ledger_index": "validated" }]
+    });
+    let v = post_json(&base, &body)?;
+    if v["result"]["error"].as_str() == Some("actNotFound") {
+        return Ok(WalletInfo { balance: Some("0 XRP".to_string()), ..Default::default() });
+    }
+    let drops = v["result"]["account_data"]["Balance"]
+        .as_str()
+        .and_then(|s| s.parse::<u128>().ok())
+        .unwrap_or(0);
+    Ok(WalletInfo { balance: Some(fmt_units(drops, 6, "XRP")), ..Default::default() })
+}
+
+fn cosmos(addr: &str, net: Network) -> Result<WalletInfo, String> {
+    let base = crate::models::endpoint(
+        "OCW_COSMOS_API",
+        if net.testnet() { "https://cosmos-testnet-rest.publicnode.com" } else { "https://cosmos-rest.publicnode.com" },
+    );
+    let v = get_json(&format!("{}/cosmos/bank/v1beta1/balances/{}", base, addr))?;
+    let mut parts: Vec<String> = Vec::new();
+    for b in v["balances"].as_array().cloned().unwrap_or_default() {
+        let denom = b["denom"].as_str().unwrap_or("?");
+        let amount: u128 = b["amount"].as_str().unwrap_or("0").parse().unwrap_or(0);
+        let (dec, unit) = if denom == "uatom" { (6, "ATOM") } else { (0, denom) };
+        parts.push(fmt_units(amount, dec, unit));
+    }
+    Ok(WalletInfo {
+        balance: Some(if parts.is_empty() { "0 ATOM".to_string() } else { parts.join(" · ") }),
+        ..Default::default()
+    })
 }
 
 fn btc(addr: &str, net: Network) -> Result<WalletInfo, String> {
