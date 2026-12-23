@@ -24,7 +24,10 @@ pub enum Mode {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Chain,
+    Header,
     Prefix,
+    Mode,
+    Scheme,
     Threads,
 }
 
@@ -61,9 +64,11 @@ pub struct App {
     pub saved: bool,
     pub sel: usize,
     pub chain_i: usize,
+    pub header_i: usize,
     pub prefix: String,
     pub threads: usize,
     pub ton_mnemonic: bool,
+    pub ton_bip39: bool,
     pub network: models::Network,
     pub field: Field,
     pub hunter: Option<Hunter>,
@@ -108,9 +113,11 @@ impl App {
             saved: false,
             sel: 0,
             chain_i: 0,
+            header_i: 0,
             prefix: String::new(),
             threads,
             ton_mnemonic: settings.ton_mnemonic.unwrap_or(true),
+            ton_bip39: false,
             network,
             field: Field::Prefix,
             hunter: None,
@@ -218,6 +225,27 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    fn header_choices(&self) -> Vec<&'static str> {
+        crypto::header_choices(all_chains()[self.chain_i].id, self.network)
+    }
+
+    fn current_header(&self) -> &'static str {
+        let choices = self.header_choices();
+        choices[self.header_i.min(choices.len().saturating_sub(1))]
+    }
+
+    fn mnemonic_mode(&self) -> vanity::MnemonicMode {
+        use vanity::MnemonicMode;
+        let chain = all_chains()[self.chain_i].id;
+        if !self.ton_mnemonic {
+            MnemonicMode::Off
+        } else if matches!(chain, models::Chain::Ton | models::Chain::TonV4) && !self.ton_bip39 {
+            MnemonicMode::TonStandard
+        } else {
+            MnemonicMode::Bip39
         }
     }
 
@@ -1457,8 +1485,19 @@ impl App {
             KeyCode::Esc => self.mode = if self.locked { Mode::Home } else { Mode::Vault },
             KeyCode::Tab => {
                 self.field = match self.field {
-                    Field::Chain => Field::Prefix,
-                    Field::Prefix => Field::Threads,
+                    Field::Chain => Field::Header,
+                    Field::Header => Field::Prefix,
+                    Field::Prefix => Field::Mode,
+                    Field::Mode => {
+                        if self.ton_mnemonic
+                            && matches!(all_chains()[self.chain_i].id, models::Chain::Ton | models::Chain::TonV4)
+                        {
+                            Field::Scheme
+                        } else {
+                            Field::Threads
+                        }
+                    }
+                    Field::Scheme => Field::Threads,
                     Field::Threads => Field::Chain,
                 }
             }
@@ -1471,7 +1510,18 @@ impl App {
                         self.chain_i = (self.chain_i + 1) % n;
                     }
                     self.ton_mnemonic = matches!(all_chains()[self.chain_i].id, models::Chain::Ton | models::Chain::TonV4);
+                    self.header_i = 0;
                 }
+                Field::Header => {
+                    let n = self.header_choices().len();
+                    if matches!(key.code, KeyCode::Left | KeyCode::Up) {
+                        self.header_i = (self.header_i + n - 1) % n;
+                    } else {
+                        self.header_i = (self.header_i + 1) % n;
+                    }
+                }
+                Field::Mode => self.ton_mnemonic = !self.ton_mnemonic,
+                Field::Scheme => self.ton_bip39 = !self.ton_bip39,
                 Field::Threads => {
                     if matches!(key.code, KeyCode::Left | KeyCode::Down) {
                         self.threads = self.threads.saturating_sub(1).max(1);
@@ -1488,6 +1538,7 @@ impl App {
                             (self.chain_i + 1) % n
                         };
                         self.ton_mnemonic = matches!(all_chains()[self.chain_i].id, models::Chain::Ton | models::Chain::TonV4);
+                        self.header_i = 0;
                     }
                 }
             },
@@ -1521,7 +1572,14 @@ impl App {
                     return;
                 }
                 self.flush_hunter();
-                self.hunter = Some(Hunter::start(spec.id, &self.prefix, self.threads, self.ton_mnemonic, self.network));
+                self.hunter = Some(Hunter::start(
+                    spec.id,
+                    self.current_header(),
+                    &self.prefix,
+                    self.threads,
+                    self.mnemonic_mode(),
+                    self.network,
+                ));
             }
             KeyCode::Char('q') => self.request_quit(),
             _ => {}
@@ -1698,7 +1756,7 @@ impl App {
         for (chain, idxs) in groups {
             let gspec = chain_spec(chain);
             lines.push(Line::from(vec![
-                Span::styled(format!("{} ", gspec.symbol), ratatui::style::Style::default().fg(fg(gspec.accent))),
+                Span::styled(format!("{} ", gspec.symbol), ratatui::style::Style::default().fg(fg(gspec.accent(self.dark)))),
                 Span::styled(gspec.title.to_string(), st(t.muted)),
             ]));
             for i in idxs {
@@ -1717,7 +1775,7 @@ impl App {
                 } else {
                     Line::from(vec![
                         Span::styled(" ", st(t.muted)),
-                        Span::styled(num, st(spec.accent)),
+                        Span::styled(num, st(spec.accent(self.dark))),
                         Span::styled(" ", st(t.muted)),
                         Span::styled(truncate(&e.name, chunks[1].width as usize), ratatui::style::Style::default().fg(fg(t.text))),
                     ])
@@ -1799,7 +1857,7 @@ impl App {
             Line::from(vec![
                 Span::styled(e.tag(), st(t.muted)),
                 Span::styled("  ", st(t.muted)),
-                Span::styled(spec.title, st(spec.accent)),
+                Span::styled(spec.title, st(spec.accent(self.dark))),
                 Span::styled(format!("  ·  {}", spec.family), st(t.muted)),
             ]),
             Line::from(""),
@@ -1930,7 +1988,7 @@ impl App {
             } else {
                 Line::from(vec![
                     Span::styled(" ", st(t.muted)),
-                    Span::styled(format!("{} ", spec.symbol), ratatui::style::Style::default().fg(fg(spec.accent))),
+                    Span::styled(format!("{} ", spec.symbol), ratatui::style::Style::default().fg(fg(spec.accent(self.dark)))),
                     Span::styled(truncate(&spec.title.to_string(), (rail.width as usize).saturating_sub(3)), st(t.muted)),
                 ])
             };
@@ -1956,45 +2014,42 @@ impl App {
             field_mark(Field::Chain),
             Span::styled(format!("{:<8} ", crate::i18n::t("finder.chain")), st(t.muted)),
             Span::styled("◀ ", st(t.muted)),
-            Span::styled(spec.title, ratatui::style::Style::default().fg(fg(spec.accent)).add_modifier(ratatui::style::Modifier::BOLD)),
+            Span::styled(spec.title, ratatui::style::Style::default().fg(fg(spec.accent(self.dark))).add_modifier(ratatui::style::Modifier::BOLD)),
             Span::styled(" ▶", st(t.muted)),
         ]));
-        if matches!(spec.id, models::Chain::Ton | models::Chain::TonV4) {
-            lines.push(Line::from(Span::styled(
-                format!(
-                    "           {} (ctrl+g ganti)",
-                    if self.ton_mnemonic {
-                        "mode mnemonic 24 kata (bisa diimpor Tonkeeper)"
-                    } else {
-                        "mode raw key (cepat, tidak bisa diimpor Tonkeeper)"
-                    }
-                ),
-                if self.ton_mnemonic { st(t.faint) } else { st(t.warning) },
-            )));
-        } else if matches!(
-            spec.id,
-            models::Chain::BtcB32 | models::Chain::BtcLegacy | models::Chain::BtcTaproot | models::Chain::Eth | models::Chain::Sol
-        ) {
-            lines.push(Line::from(Span::styled(
-                format!(
-                    "           {} (ctrl+g ganti)",
-                    if self.ton_mnemonic {
-                        "mode mnemonic BIP39 24 kata (lebih lambat, bisa diimpor wallet)"
-                    } else {
-                        "mode raw key (cepat)"
-                    }
-                ),
-                st(t.faint),
-            )));
-        }
+        let headers = self.header_choices();
+        lines.push(Line::from(vec![
+            field_mark(Field::Header),
+            Span::styled(format!("{:<8} ", "header"), st(t.muted)),
+            Span::styled(if headers.len() > 1 { "◀ " } else { "" }, st(t.muted)),
+            Span::styled(self.current_header().to_string(), st_bold(t.text)),
+            Span::styled(if headers.len() > 1 { " ▶" } else { "" }, st(t.muted)),
+        ]));
         let cursor = if self.field == Field::Prefix { "█" } else { "" };
         lines.push(Line::from(vec![
             field_mark(Field::Prefix),
             Span::styled(format!("{:<8} ", crate::i18n::t("finder.prefix")), st(t.muted)),
-            Span::styled(spec.base, st(t.muted)),
             Span::styled(format!("{}{}", self.prefix, cursor), st(t.success)),
             Span::styled(format!("   {}", if cs { "case-sensitive" } else { "case-insensitive" }), st(t.faint)),
         ]));
+        lines.push(Line::from(vec![
+            field_mark(Field::Mode),
+            Span::styled(format!("{:<8} ", "mode"), st(t.muted)),
+            Span::styled("◀ ", st(t.muted)),
+            Span::styled(if self.ton_mnemonic { "mnemonic" } else { "hex (raw key)" }, st_bold(t.text)),
+            Span::styled(" ▶", st(t.muted)),
+            Span::styled("   ctrl+g", st(t.faint)),
+        ]));
+        if self.ton_mnemonic && matches!(spec.id, models::Chain::Ton | models::Chain::TonV4) {
+            lines.push(Line::from(vec![
+                field_mark(Field::Scheme),
+                Span::styled(format!("{:<8} ", "skema"), st(t.muted)),
+                Span::styled("◀ ", st(t.muted)),
+                Span::styled(if self.ton_bip39 { "BIP39" } else { "TON standard" }, st_bold(t.text)),
+                Span::styled(" ▶", st(t.muted)),
+                Span::styled(if self.ton_bip39 { "   m/44'/607'/0', cepat" } else { "   24 kata, PBKDF2 100k" }, st(t.faint)),
+            ]));
+        }
         lines.push(Line::from(vec![
             field_mark(Field::Threads),
             Span::styled(format!("{:<8} ", crate::i18n::t("finder.threads")), st(t.muted)),
@@ -2090,7 +2145,15 @@ impl App {
             lines.push(Line::from(""));
             lines.push(Line::from(vec![
                 Span::styled(format!("{} ", crate::i18n::t("finder.target")), st(t.muted)),
-                Span::styled(crypto::target_for(spec.id, if self.prefix.is_empty() { "..." } else { &self.prefix }, self.network), st(t.info)),
+                Span::styled(
+                    crypto::target_with_header(
+                        spec.id,
+                        self.current_header(),
+                        if self.prefix.is_empty() { "..." } else { &self.prefix },
+                        self.network,
+                    ),
+                    st(t.info),
+                ),
             ]));
             if !self.prefix.is_empty() {
                 let exp = expected_tries(spec.id, self.prefix.chars().count());
@@ -2229,7 +2292,7 @@ impl App {
                         mark(0),
                         Span::styled("chain   ", st(t.muted)),
                         al,
-                        Span::styled(spec.title, ratatui::style::Style::default().fg(fg(spec.accent)).add_modifier(ratatui::style::Modifier::BOLD)),
+                        Span::styled(spec.title, ratatui::style::Style::default().fg(fg(spec.accent(self.dark))).add_modifier(ratatui::style::Modifier::BOLD)),
                         ar,
                     ]),
                     Line::from(vec![
@@ -2282,7 +2345,7 @@ impl App {
                     Line::from(vec![
                         Span::styled(format!("{:<8} ", crate::i18n::t("finder.chain")), st(t.muted)),
                         Span::styled("◀ ", st(t.muted)),
-                        Span::styled(spec.title, ratatui::style::Style::default().fg(fg(spec.accent)).add_modifier(ratatui::style::Modifier::BOLD)),
+                        Span::styled(spec.title, ratatui::style::Style::default().fg(fg(spec.accent(self.dark))).add_modifier(ratatui::style::Modifier::BOLD)),
                         Span::styled(" ▶", st(t.muted)),
                     ]),
                     Line::from(vec![
@@ -2479,7 +2542,7 @@ impl App {
                     ]),
                     Line::from(vec![
                         Span::styled("chain  ", st(t.muted)),
-                        Span::styled(spec.title, ratatui::style::Style::default().fg(fg(spec.accent))),
+                        Span::styled(spec.title, ratatui::style::Style::default().fg(fg(spec.accent(self.dark)))),
                         Span::styled("   F3 ganti · F2 12/24", st(t.faint)),
                     ]),
                     Line::from(""),
@@ -3125,6 +3188,44 @@ mod tests {
         let before = a.threads;
         a.on_key(KeyEvent::from(KeyCode::Right));
         assert_eq!(a.threads, before + 1);
+    }
+
+    #[test]
+    fn vanity_header_and_mode_fields() {
+        use crossterm::event::KeyCode;
+        let mut a = App::new();
+        a.on_key(KeyEvent::from(KeyCode::Esc));
+        a.mode = Mode::Finder;
+        a.field = Field::Chain;
+        for _ in 0..all_chains().len() {
+            if matches!(all_chains()[a.chain_i].id, models::Chain::Ton | models::Chain::TonV4) {
+                break;
+            }
+            a.on_key(KeyEvent::from(KeyCode::Right));
+        }
+        assert_eq!(a.current_header(), "UQ");
+        a.field = Field::Header;
+        a.on_key(KeyEvent::from(KeyCode::Right));
+        assert_eq!(a.current_header(), "EQ");
+        a.on_key(KeyEvent::from(KeyCode::Left));
+        assert_eq!(a.current_header(), "UQ");
+
+        a.field = Field::Mode;
+        a.ton_mnemonic = true;
+        a.on_key(KeyEvent::from(KeyCode::Right));
+        assert!(!a.ton_mnemonic);
+        a.on_key(KeyEvent::from(KeyCode::Right));
+        assert!(a.ton_mnemonic);
+
+        a.field = Field::Scheme;
+        a.ton_bip39 = false;
+        a.on_key(KeyEvent::from(KeyCode::Right));
+        assert!(a.ton_bip39);
+        assert_eq!(a.mnemonic_mode(), vanity::MnemonicMode::Bip39);
+        a.ton_bip39 = false;
+        assert_eq!(a.mnemonic_mode(), vanity::MnemonicMode::TonStandard);
+        a.ton_mnemonic = false;
+        assert_eq!(a.mnemonic_mode(), vanity::MnemonicMode::Off);
     }
 
     #[test]

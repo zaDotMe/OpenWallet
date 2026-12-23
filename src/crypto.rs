@@ -372,26 +372,43 @@ pub fn slip10_child(k: &[u8; 32], c: &[u8; 32], index: u32) -> ([u8; 32], [u8; 3
 }
 
 /// BIP39 mnemonic -> private key pada path standar per chain.
+pub fn bip39_supported(chain: Chain) -> bool {
+    matches!(
+        chain,
+        Chain::BtcB32
+            | Chain::BtcLegacy
+            | Chain::BtcTaproot
+            | Chain::Eth
+            | Chain::Sol
+            | Chain::Ton
+            | Chain::TonV4
+            | Chain::Trx
+            | Chain::LtcB32
+            | Chain::LtcLegacy
+            | Chain::Doge
+    )
+}
+
 pub fn key_from_bip39(chain: Chain, mnemonic: &str, net: Network) -> Option<[u8; 32]> {
     if !bip39_valid(mnemonic) {
         return None;
     }
     let seed = bip39_seed(mnemonic);
-    let coin = if net.testnet()
-        && matches!(chain, Chain::BtcB32 | Chain::BtcLegacy | Chain::BtcTaproot)
-    {
-        1
-    } else {
-        0
-    };
+    // SLIP-44: testnet UTXO memakai coin type 1.
+    let btc_coin = if net.testnet() { 1 } else { 0 };
+    let ltc_coin = if net.testnet() { 1 } else { 2 };
+    let doge_coin = if net.testnet() { 1 } else { 3 };
     let path: &[u32] = match chain {
-        Chain::BtcB32 => &[84 + HARDENED, coin + HARDENED, HARDENED, 0, 0],
-        Chain::BtcLegacy => &[44 + HARDENED, coin + HARDENED, HARDENED, 0, 0],
-        Chain::BtcTaproot => &[86 + HARDENED, coin + HARDENED, HARDENED, 0, 0],
+        Chain::BtcB32 => &[84 + HARDENED, btc_coin + HARDENED, HARDENED, 0, 0],
+        Chain::BtcLegacy => &[44 + HARDENED, btc_coin + HARDENED, HARDENED, 0, 0],
+        Chain::BtcTaproot => &[86 + HARDENED, btc_coin + HARDENED, HARDENED, 0, 0],
         Chain::Eth => &[44 + HARDENED, 60 + HARDENED, HARDENED, 0, 0],
         Chain::Sol => &[44 + HARDENED, 501 + HARDENED, HARDENED, HARDENED],
         Chain::Ton | Chain::TonV4 => &[44 + HARDENED, 607 + HARDENED, HARDENED],
-        _ => return None,
+        Chain::Trx => &[44 + HARDENED, 195 + HARDENED, HARDENED, 0, 0],
+        Chain::LtcB32 => &[84 + HARDENED, ltc_coin + HARDENED, HARDENED, 0, 0],
+        Chain::LtcLegacy => &[44 + HARDENED, ltc_coin + HARDENED, HARDENED, 0, 0],
+        Chain::Doge => &[44 + HARDENED, doge_coin + HARDENED, HARDENED, 0, 0],
     };
     if matches!(chain, Chain::Sol | Chain::Ton | Chain::TonV4) {
         let (mut k, mut c) = slip10_master(&seed);
@@ -861,7 +878,7 @@ pub fn parse_secret(chain: Chain, input: &str, net: Network) -> Result<String, S
     let nwords = s.split_whitespace().count();
     if !matches!(chain, Chain::Ton | Chain::TonV4)
         && matches!(nwords, 12 | 15 | 18 | 21 | 24)
-        && matches!(chain, Chain::BtcB32 | Chain::BtcLegacy | Chain::BtcTaproot | Chain::Eth | Chain::Sol)
+        && bip39_supported(chain)
     {
         let phrase = s.split_whitespace().collect::<Vec<_>>().join(" ");
         if !bip39_valid(&phrase) {
@@ -1057,12 +1074,25 @@ pub fn validate_target(chain: Chain, prefix: &str) -> Result<(), String> {
 }
 
 pub fn target_for(chain: Chain, prefix: &str, net: Network) -> String {
-    let prefix = if case_sensitive(chain) { prefix.to_string() } else { prefix.to_lowercase() };
+    target_with_header(chain, base_for(chain, net), prefix, net)
+}
+
+/// Header yang bisa dipilih user: TON punya 4 bentuk (bounceable x testnet),
+/// chain lain satu bentuk tetap.
+pub fn header_choices(chain: Chain, net: Network) -> Vec<&'static str> {
     match chain {
-        Chain::Ton | Chain::TonV4 => format!("{}{}", base_for(chain, net), prefix),
-        Chain::Eth => format!("0x{}", prefix),
-        _ => format!("{}{}", base_for(chain, net), prefix),
+        Chain::Ton | Chain::TonV4 => vec!["UQ", "EQ", "kQ", "0Q"],
+        _ => vec![base_for(chain, net)],
     }
+}
+
+pub fn target_with_header(chain: Chain, header: &str, prefix: &str, _net: Network) -> String {
+    let (header, prefix) = if case_sensitive(chain) {
+        (header.to_string(), prefix.to_string())
+    } else {
+        (header.to_lowercase(), prefix.to_lowercase())
+    };
+    format!("{}{}", header, prefix)
 }
 
 pub fn case_sensitive(chain: Chain) -> bool {

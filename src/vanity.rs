@@ -13,6 +13,15 @@ pub enum Ev {
     Done,
 }
 
+/// Standar mnemonic yang dipakai saat mencari: BIP39 (12/24 kata, cepat)
+/// atau TON standard (24 kata, PBKDF2 100k). `Off` berarti mode raw key.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MnemonicMode {
+    Off,
+    Bip39,
+    TonStandard,
+}
+
 pub struct Hunter {
     pub events: Receiver<Ev>,
     pub tries: AtomicU64,
@@ -31,10 +40,10 @@ pub struct Hunter {
 }
 
 impl Hunter {
-    pub fn start(chain: Chain, prefix: &str, workers: usize, mnemonic: bool, net: Network) -> Hunter {
+    pub fn start(chain: Chain, header: &str, prefix: &str, workers: usize, mnemonic: MnemonicMode, net: Network) -> Hunter {
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let target = crypto::target_for(chain, prefix, net);
+        let target = crypto::target_with_header(chain, header, prefix, net);
         let cs = crypto::case_sensitive(chain);
         let mut handles = Vec::new();
         for w in 0..workers {
@@ -165,7 +174,7 @@ fn negate_k(k: &[u8; 32]) -> [u8; 32] {
     out
 }
 
-fn worker(chain: Chain, _wid: usize, _prefix: String, target: String, cs: bool, stop: Arc<AtomicBool>, tx: Sender<Ev>, mnemonic: bool, net: Network) {
+fn worker(chain: Chain, _wid: usize, _prefix: String, target: String, cs: bool, stop: Arc<AtomicBool>, tx: Sender<Ev>, mnemonic: MnemonicMode, net: Network) {
     let target = if cs { target } else { target.to_lowercase() };
     let mut tries: u64 = 0;
     let mut total: u64 = 0;
@@ -173,8 +182,8 @@ fn worker(chain: Chain, _wid: usize, _prefix: String, target: String, cs: bool, 
     let mut last = t0;
     const LIMIT: u64 = 500_000_000;
 
-    // mode mnemonic BIP39 untuk BTC/ETH/SOL: hasilnya 24 kata yang bisa diimpor wallet
-    if mnemonic && matches!(chain, Chain::BtcB32 | Chain::BtcLegacy | Chain::BtcTaproot | Chain::Eth | Chain::Sol) {
+    // mode mnemonic BIP39: hasilnya 24 kata yang bisa diimpor wallet
+    if mnemonic == MnemonicMode::Bip39 && crypto::bip39_supported(chain) {
         loop {
             if stop.load(Ordering::Relaxed) || total >= LIMIT {
                 break;
@@ -183,10 +192,13 @@ fn worker(chain: Chain, _wid: usize, _prefix: String, target: String, cs: bool, 
             rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut ent);
             let Some(phrase) = crypto::bip39_from_entropy(&ent) else { continue };
             let Some(key) = crypto::key_from_bip39(chain, &phrase, net) else { continue };
-            let addr = if chain == Chain::Sol {
-                crypto::sol_address(&key)
-            } else {
-                crypto::address_from_key(chain, &key, net).unwrap_or_default()
+            let addr = match chain {
+                Chain::Sol => crypto::sol_address(&key),
+                Chain::Ton | Chain::TonV4 => {
+                    let pk = crypto::ed_pub(&key);
+                    if chain == Chain::Ton { crypto::ton_address(&pk, net) } else { crypto::ton_address_v4(&pk, net) }
+                }
+                _ => crypto::address_from_key(chain, &key, net).unwrap_or_default(),
             };
             if addr.is_empty() {
                 continue;
@@ -241,7 +253,7 @@ fn worker(chain: Chain, _wid: usize, _prefix: String, target: String, cs: bool, 
             if stop.load(Ordering::Relaxed) || total >= LIMIT {
                 break;
             }
-            let (addr, secret) = if mnemonic {
+            let (addr, secret) = if mnemonic == MnemonicMode::TonStandard {
                 // mnemonic mode: hasilnya 24 kata yang bisa diimpor Tonkeeper
                 let Some((phrase, key)) = crypto::ton_mnemonic_try() else { break };
                 let pk = crypto::ed_pub(&key);
@@ -377,7 +389,9 @@ mod tests {
     use super::*;
 
     fn wait_found(chain: Chain, prefix: &str, mnemonic: bool) -> Option<(String, String)> {
-        let mut h = Hunter::start(chain, prefix, 2, mnemonic, Network::Mainnet);
+        let mode = if mnemonic { MnemonicMode::Bip39 } else { MnemonicMode::Off };
+        let header = crypto::base_for(chain, Network::Mainnet);
+        let mut h = Hunter::start(chain, header, prefix, 2, mode, Network::Mainnet);
         let deadline = Instant::now() + Duration::from_secs(180);
         while Instant::now() < deadline {
             h.poll();
@@ -419,7 +433,7 @@ mod tests {
     #[ignore]
     fn speed_probe() {
         for chain in [Chain::BtcB32, Chain::Eth, Chain::Sol, Chain::Ton] {
-            let mut h = Hunter::start(chain, "zzzzzzzzzz", 2, false, Network::Mainnet);
+            let mut h = Hunter::start(chain, crypto::base_for(chain, Network::Mainnet), "zzzzzzzzzz", 2, MnemonicMode::Off, Network::Mainnet);
             let t0 = Instant::now();
             while t0.elapsed() < Duration::from_secs(3) {
                 h.poll();
@@ -428,8 +442,8 @@ mod tests {
             println!("{:?} raw: {:.0}/s tries={}", chain, h.speed(), h.tries.load(Ordering::Relaxed));
             h.cancel();
         }
-        for chain in [Chain::Eth, Chain::Ton] {
-            let mut h = Hunter::start(chain, "zzzzzzzzzz", 2, true, Network::Mainnet);
+        for (chain, mode) in [(Chain::Eth, MnemonicMode::Bip39), (Chain::Ton, MnemonicMode::TonStandard)] {
+            let mut h = Hunter::start(chain, crypto::base_for(chain, Network::Mainnet), "zzzzzzzzzz", 2, mode, Network::Mainnet);
             let t0 = Instant::now();
             while t0.elapsed() < Duration::from_secs(5) {
                 h.poll();
