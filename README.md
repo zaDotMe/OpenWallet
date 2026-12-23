@@ -29,7 +29,7 @@ Pindahkan dananya, lalu hapus file itu.
 ## Build & jalan
 
 ```powershell
-cd D:\oc-wallet
+cd oc-wallet
 cargo build --release
 .\target\release\ocw.exe
 ```
