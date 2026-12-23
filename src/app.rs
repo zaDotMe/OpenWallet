@@ -847,6 +847,52 @@ impl App {
                         } else {
                             let phrase = words.join(" ");
                             let spec = all_chains()[*chain_i];
+                            // FALLBACK TON: frasa 24 kata bisa valid di 2 skema x 2 wallet.
+                            // Cek saldo on-chain lalu pilih yang berisi dana.
+                            if matches!(spec.id, models::Chain::Ton | models::Chain::TonV4) && words.len() == 24 {
+                                let mut cands: Vec<(models::Chain, String, String, u64)> = Vec::new();
+                                for sec in [format!("mnemonic={}", phrase), format!("bip39={}", phrase)] {
+                                    for ch in [models::Chain::Ton, models::Chain::TonV4] {
+                                        if let Some(addr) = crypto::address_for_secret(ch, &sec, self.network) {
+                                            let bal = crate::chaininfo::ton_balance(&addr, self.network).unwrap_or(0);
+                                            cands.push((ch, sec.clone(), addr, bal));
+                                        }
+                                    }
+                                }
+                                cands.sort_by(|a, b| b.3.cmp(&a.3));
+                                if let Some((ch, sec, addr, bal)) = cands.first().cloned() {
+                                    if self.vault.entries.iter().any(|e| e.address == addr) {
+                                        *error = Some("address ini sudah ada di vault".into());
+                                    } else {
+                                        let scheme = if sec.starts_with("mnemonic=") { "TON standard" } else { "BIP39" };
+                                        let nm = if name.trim().is_empty() {
+                                            format!("{} mnemonic #{}", chain_spec(ch).title, self.vault.entries.len() + 1)
+                                        } else {
+                                            name.trim().to_string()
+                                        };
+                                        self.vault.entries.push(Entry {
+                                            kind: Kind::Wallet,
+                                            name: nm,
+                                            chain: ch,
+                                            address: addr,
+                                            secret: Some(sec),
+                                            note: String::new(),
+                                        });
+                                        self.sel = self.vault.entries.len() - 1;
+                                        if self.save_vault() {
+                                            self.toast(
+                                                &format!("Dipilih {} {} (saldo {} TON)", scheme, chain_spec(ch).title, bal as f64 / 1e9),
+                                                false,
+                                            );
+                                            keep = false;
+                                        } else {
+                                            self.vault.entries.pop();
+                                            self.clamp_sel();
+                                            *error = Some("gagal menyimpan vault".into());
+                                        }
+                                    }
+                                }
+                            } else {
                             match crypto::parse_secret(spec.id, &phrase, self.network) {
                                 Ok(norm) => match crypto::address_for_secret(spec.id, &norm, self.network) {
                                     Some(addr) => {
@@ -880,6 +926,7 @@ impl App {
                                     None => *error = Some("kunci tidak valid untuk chain ini".into()),
                                 },
                                 Err(e) => *error = Some(e),
+                            }
                             }
                         }
                     }

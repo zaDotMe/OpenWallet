@@ -390,9 +390,10 @@ pub fn key_from_bip39(chain: Chain, mnemonic: &str, net: Network) -> Option<[u8;
         Chain::BtcTaproot => &[86 + HARDENED, coin + HARDENED, HARDENED, 0, 0],
         Chain::Eth => &[44 + HARDENED, 60 + HARDENED, HARDENED, 0, 0],
         Chain::Sol => &[44 + HARDENED, 501 + HARDENED, HARDENED, HARDENED],
+        Chain::Ton | Chain::TonV4 => &[44 + HARDENED, 607 + HARDENED, HARDENED],
         _ => return None,
     };
-    if chain == Chain::Sol {
+    if matches!(chain, Chain::Sol | Chain::Ton | Chain::TonV4) {
         let (mut k, mut c) = slip10_master(&seed);
         for i in path {
             (k, c) = slip10_child(&k, &c, *i);
@@ -1291,6 +1292,22 @@ mod tests {
         // base target ikut jaringan
         assert_eq!(base_for(Chain::BtcB32, Network::Testnet), "tb1q");
         assert_eq!(target_for(Chain::BtcB32, "abc", Network::Testnet), "tb1qabc");
+    }
+
+    #[test]
+    fn ton_bip39_path() {
+        // vektor dari ed25519-hd-key (m/44'/607'/0') + @ton/ton
+        let m = format!("{}about", "abandon ".repeat(11));
+        let k = key_from_bip39(Chain::Ton, &m, Network::Mainnet).unwrap();
+        assert_eq!(to_hex(&k), "b477ef5ed17fb8a2b8faddd7a9835a227243a82c70b190c7af4896155aa7df9f");
+        assert_eq!(
+            address_for_secret(Chain::Ton, &format!("bip39={}", m), Network::Mainnet).unwrap(),
+            "UQBHyu-oZVDHRYQ1-rKlGqpHy5yAqanPBirEQNMNOmfHLtaT"
+        );
+        assert_eq!(
+            address_for_secret(Chain::TonV4, &format!("bip39={}", m), Network::Mainnet).unwrap(),
+            "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY"
+        );
     }
 
     #[test]

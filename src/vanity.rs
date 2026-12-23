@@ -425,7 +425,17 @@ mod tests {
                 h.poll();
                 std::thread::sleep(Duration::from_millis(30));
             }
-            println!("{:?}: {:.0}/s tries={}", chain, h.speed(), h.tries.load(Ordering::Relaxed));
+            println!("{:?} raw: {:.0}/s tries={}", chain, h.speed(), h.tries.load(Ordering::Relaxed));
+            h.cancel();
+        }
+        for chain in [Chain::Eth, Chain::Ton] {
+            let mut h = Hunter::start(chain, "zzzzzzzzzz", 2, true, Network::Mainnet);
+            let t0 = Instant::now();
+            while t0.elapsed() < Duration::from_secs(5) {
+                h.poll();
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            println!("{:?} mnemonic: {:.1}/s tries={}", chain, h.speed(), h.tries.load(Ordering::Relaxed));
             h.cancel();
         }
     }

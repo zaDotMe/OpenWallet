@@ -265,7 +265,7 @@ fn trx(addr: &str, net: Network) -> Result<WalletInfo, String> {
     Ok(info)
 }
 
-fn altcoin(netcode: &str, unit: &str, addr: &str) -> Result<WalletInfo, String> {
+pub fn altcoin(netcode: &str, unit: &str, addr: &str) -> Result<WalletInfo, String> {
     let v = get_json(&format!("https://chain.so/api/v3/address/{}/{}", netcode, addr))?;
     let mut info = WalletInfo::default();
     let bal = v["data"]["balance"].as_str().and_then(|s| crate::tx_extra::parse_units(s, 8).ok()).unwrap_or(0);
@@ -276,6 +276,16 @@ fn altcoin(netcode: &str, unit: &str, addr: &str) -> Result<WalletInfo, String> 
 fn fmt_time(ts: u64) -> String {
     // tanpa crate waktu: tampilkan epoch agar netral
     format!("t={}", ts)
+}
+
+/// Saldo TON (nanoton) dari tonapi - dipakai untuk fallback derivasi mnemonic.
+pub fn ton_balance(addr: &str, net: Network) -> Result<u64, String> {
+    let base = crate::models::endpoint(
+        "OCW_TON_API",
+        if net.testnet() { "https://testnet.tonapi.io/v2" } else { "https://tonapi.io/v2" },
+    );
+    let acc = get_json(&format!("{}/accounts/{}", base, addr))?;
+    Ok(acc["balance"].as_u64().unwrap_or(0))
 }
 
 #[cfg(test)]
