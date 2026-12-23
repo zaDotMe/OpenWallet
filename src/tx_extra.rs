@@ -104,6 +104,8 @@ pub fn unit_label(chain: Chain) -> &'static str {
         Chain::Doge => "DOGE",
         Chain::Cosmos => "ATOM",
         Chain::Xrp => "XRP",
+        Chain::Bch => "BCH",
+        Chain::Kaspa => "KAS",
     }
 }
 
@@ -118,6 +120,8 @@ pub fn default_fee_label(chain: Chain) -> (&'static str, &'static str) {
         Chain::Doge => ("1", "DOGE"),
         Chain::Cosmos => ("0.0025", "ATOM"),
         Chain::Xrp => ("12", "drop"),
+        Chain::Bch => ("2", "sat/vB"),
+        Chain::Kaspa => ("10", "sompi"),
     }
 }
 
@@ -148,6 +152,20 @@ pub fn tx_explorer_url(chain: Chain, txid: &str, net: Network) -> String {
                 format!("https://test.bithomp.com/explorer/{}", txid)
             } else {
                 format!("https://xrpscan.com/tx/{}", txid)
+            }
+        }
+        Chain::Bch => {
+            if net.testnet() {
+                format!("https://blockchair.com/bitcoin-cash/testnet/transaction/{}", txid)
+            } else {
+                format!("https://blockchair.com/bitcoin-cash/transaction/{}", txid)
+            }
+        }
+        Chain::Kaspa => {
+            if net.testnet() {
+                format!("https://explorer-tn10.kaspa.org/txs/{}", txid)
+            } else {
+                format!("https://explorer.kaspa.org/txs/{}", txid)
             }
         }
     }
@@ -221,6 +239,8 @@ pub fn send_testnet(
         }
         Chain::Cosmos => Err("kirim Cosmos belum didukung di versi ini".into()),
         Chain::Xrp => Err("kirim XRP belum didukung di versi ini".into()),
+        Chain::Bch => Err("kirim BCH belum didukung di versi ini".into()),
+        Chain::Kaspa => Err("kirim Kaspa belum didukung di versi ini".into()),
         Chain::Ton | Chain::TonV4 => {
             let nano = parse_units(amount_str, 9)?;
             if nano > u64::MAX as u128 {
@@ -287,6 +307,16 @@ pub fn validate_destination(chain: Chain, addr: &str, net: Network) -> Result<()
         Chain::Xrp => {
             if !crypto::xrp_valid(a) {
                 return Err("address XRP tidak valid (checksum/base58 Ripple)".into());
+            }
+        }
+        Chain::Bch => {
+            if !crypto::cashaddr_verify(a) && crypto::b58check_decode(a).is_none() {
+                return Err("address BCH tidak valid (cashaddr/legacy)".into());
+            }
+        }
+        Chain::Kaspa => {
+            if !a.starts_with("kaspa:") || !crypto::cashaddr_verify(a) {
+                return Err("address Kaspa tidak valid (kaspa:...) ".into());
             }
         }
     }

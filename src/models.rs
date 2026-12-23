@@ -79,6 +79,8 @@ pub enum Chain {
     Doge,
     Cosmos,
     Xrp,
+    Bch,
+    Kaspa,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -135,6 +137,8 @@ pub const CHAINS: &[ChainSpec] = &[
     ChainSpec { id: Chain::Doge, key: "doge", title: "Dogecoin", family: "secp256k1", base: "D", accent_light: (154, 103, 0), accent_dark: (210, 153, 34), warning: None, symbol: "Ð" },
     ChainSpec { id: Chain::Cosmos, key: "cosmos", title: "Cosmos", family: "secp256k1", base: "cosmos1", accent_light: (191, 57, 137), accent_dark: (247, 120, 186), warning: None, symbol: "⚛" },
     ChainSpec { id: Chain::Xrp, key: "xrp", title: "XRP Ledger", family: "secp256k1", base: "r", accent_light: (89, 99, 110), accent_dark: (145, 152, 161), warning: None, symbol: "✕" },
+    ChainSpec { id: Chain::Bch, key: "bch", title: "Bitcoin Cash", family: "secp256k1", base: "bitcoincash:q", accent_light: (26, 127, 55), accent_dark: (63, 185, 80), warning: None, symbol: "B" },
+    ChainSpec { id: Chain::Kaspa, key: "kaspa", title: "Kaspa", family: "secp256k1", base: "kaspa:", accent_light: (27, 124, 131), accent_dark: (57, 197, 207), warning: None, symbol: "◆" },
 ];
 
 impl ChainSpec {

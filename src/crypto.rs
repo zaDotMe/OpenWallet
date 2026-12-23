@@ -158,6 +158,62 @@ pub fn xrp_valid(a: &str) -> bool {
     }
 }
 
+// ---------------- cashaddr (BCH) ----------------
+
+fn cashaddr_polymod(values: &[u8]) -> u64 {
+    let gen: [u64; 5] = [0x98f2bc8e61, 0x79b76d99e2, 0xf33e5fb3c4, 0xae2eabe2a8, 0x1e4f43e470];
+    let mut chk: u64 = 1;
+    for &v in values {
+        let b = chk >> 35;
+        chk = ((chk & 0x07ffffffff) << 5) ^ v as u64;
+        for (i, g) in gen.iter().enumerate() {
+            if (b >> i) & 1 == 1 {
+                chk ^= g;
+            }
+        }
+    }
+    chk
+}
+
+fn cashaddr_prefix_expand(prefix: &str) -> Vec<u8> {
+    let mut v: Vec<u8> = prefix.bytes().map(|c| c & 31).collect();
+    v.push(0);
+    v
+}
+
+pub fn cashaddr_encode(prefix: &str, version: u8, hash: &[u8]) -> String {
+    const A: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    let mut raw = vec![version];
+    raw.extend_from_slice(hash);
+    let payload = convertbits(&raw, 8, 5, true);
+    let mut values = cashaddr_prefix_expand(prefix);
+    values.extend(&payload);
+    values.extend([0u8; 8]);
+    let pm = cashaddr_polymod(&values) ^ 1;
+    let mut s = String::from(prefix);
+    s.push(':');
+    for d in &payload {
+        s.push(A[*d as usize] as char);
+    }
+    for i in 0..8 {
+        s.push(A[((pm >> (5 * (7 - i))) & 31) as usize] as char);
+    }
+    s
+}
+
+pub fn cashaddr_verify(addr: &str) -> bool {
+    let (prefix, payload) = match addr.rsplit_once(':') {
+        Some((p, d)) => (p, d),
+        None => ("bitcoincash", addr),
+    };
+    let mut values = cashaddr_prefix_expand(prefix);
+    for c in payload.chars() {
+        let Some(v) = CHARSET.iter().position(|b| *b == c as u8) else { return false };
+        values.push(v as u8);
+    }
+    values.len() > 8 && cashaddr_polymod(&values) == 1
+}
+
 // ---------------- bech32 ----------------
 const CHARSET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 
@@ -444,6 +500,8 @@ pub fn bip39_supported(chain: Chain) -> bool {
             | Chain::Doge
             | Chain::Cosmos
             | Chain::Xrp
+            | Chain::Bch
+            | Chain::Kaspa
     )
 }
 
@@ -469,6 +527,8 @@ pub fn key_from_bip39(chain: Chain, mnemonic: &str, net: Network) -> Option<[u8;
         Chain::Doge => &[44 + HARDENED, doge_coin + HARDENED, HARDENED, 0, 0],
         Chain::Cosmos => &[44 + HARDENED, 118 + HARDENED, HARDENED, 0, 0],
         Chain::Xrp => &[44 + HARDENED, 144 + HARDENED, HARDENED, 0, 0],
+        Chain::Bch => &[44 + HARDENED, 145 + HARDENED, HARDENED, 0, 0],
+        Chain::Kaspa => &[44 + HARDENED, 111111 + HARDENED, HARDENED, 0, 0],
     };
     if matches!(chain, Chain::Sol | Chain::Ton | Chain::TonV4) {
         let (mut k, mut c) = slip10_master(&seed);
@@ -617,6 +677,8 @@ pub fn base_for(chain: Chain, net: Network) -> &'static str {
         Chain::BtcLegacy => "m",
         Chain::Ton | Chain::TonV4 => "0Q",
         Chain::LtcB32 => "tltc1q",
+        Chain::Bch => "bchtest:q",
+        Chain::Kaspa => "kaspadev:",
         Chain::LtcLegacy => "m",
         Chain::Doge => "n",
         _ => crate::models::chain_spec(chain).base,
@@ -699,6 +761,8 @@ pub fn address_from_point(chain: Chain, x: &[u8; 32], y: &[u8; 32], net: Network
         Chain::Doge => p2pkh(p2pkh_version(chain, net), &hash160(&comp)),
         Chain::Cosmos => bech32_encode("cosmos", &hash160(&comp)),
         Chain::Xrp => xrp_address(&hash160(&comp)),
+        Chain::Bch => cashaddr_encode(if net.testnet() { "bchtest" } else { "bitcoincash" }, 0, &hash160(&comp)),
+        Chain::Kaspa => cashaddr_encode(if net.testnet() { "kaspadev" } else { "kaspa" }, 0, x),
         _ => return None,
     };
     if a.is_empty() {
@@ -1112,7 +1176,7 @@ pub fn validate_target(chain: Chain, prefix: &str) -> Result<(), String> {
     let spec = crate::models::chain_spec(chain);
     let prefix = if case_sensitive(chain) { prefix.to_string() } else { prefix.to_lowercase() };
     let allowed: &str = match chain {
-        Chain::BtcB32 | Chain::BtcTaproot | Chain::LtcB32 | Chain::Cosmos => "qpzry9x8gf2tvdw0s3jn54khce6mua7l",
+        Chain::BtcB32 | Chain::BtcTaproot | Chain::LtcB32 | Chain::Cosmos | Chain::Bch | Chain::Kaspa => "qpzry9x8gf2tvdw0s3jn54khce6mua7l",
         Chain::Eth => "0123456789abcdef",
         Chain::Ton | Chain::TonV4 => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
         Chain::BtcLegacy | Chain::Trx | Chain::LtcLegacy | Chain::Doge | Chain::Sol => {
@@ -1165,7 +1229,7 @@ pub fn target_with_header(chain: Chain, header: &str, prefix: &str, _net: Networ
 }
 
 pub fn case_sensitive(chain: Chain) -> bool {
-    !matches!(chain, Chain::BtcB32 | Chain::BtcTaproot | Chain::Eth | Chain::LtcB32 | Chain::Cosmos)
+    !matches!(chain, Chain::BtcB32 | Chain::BtcTaproot | Chain::Eth | Chain::LtcB32 | Chain::Cosmos | Chain::Bch | Chain::Kaspa)
 }
 
 pub fn wif_prefix(chain: Chain, net: Network) -> u8 {
@@ -1190,6 +1254,40 @@ mod tests {
         let mut k = [0u8; 32];
         k[31] = 1;
         k
+    }
+
+    #[test]
+    fn bch_cashaddr_matches_legacy() {
+        // pasangan legacy/cashaddr untuk kunci yang sama (bitcoinjs-lib + cashaddrjs)
+        let d = b58check_decode("1mW6fDEMjKrDHvLvoEsaeLxSCzZBf3Bfg").unwrap();
+        assert_eq!(d[0], 0x00);
+        let a = cashaddr_encode("bitcoincash", 0, &d[1..21]);
+        assert_eq!(a, "bitcoincash:qqyx49mu0kkn9ftfj6hje6g2wfer34yfnq5tahq3q6");
+        assert!(cashaddr_verify(&a));
+    }
+
+    #[test]
+    fn bip39_reference_vectors() {
+        // vektor dari library resmi: @cosmjs, xrpl.js, bitcoinjs-lib+cashaddrjs, tronweb
+        let m = format!("{}about", "abandon ".repeat(11));
+        let cases = [
+            (Chain::Cosmos, "cosmos19rl4cm2hmr8afy4kldpxz3fka4jguq0auqdal4"),
+            (Chain::Xrp, "rHsMGQEkVNJmpGWs8XUBoTBiAAbwxZN5v3"),
+            (Chain::Bch, "bitcoincash:qqyx49mu0kkn9ftfj6hje6g2wfer34yfnq5tahq3q6"),
+            (Chain::LtcB32, "ltc1qjmxnz78nmc8nq77wuxh25n2es7rzm5c2rkk4wh"),
+            (Chain::Doge, "DBus3bamQjgJULBJtYXpEzDWQRwF5iwxgC"),
+            (Chain::Trx, "TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH"),
+            (Chain::Kaspa, "kaspa:qqd6e65yefepe9wk0m9vuxdufxd80sphy67gwwd0vdaumzdt4tc9s3qt0lqeh"),
+        ];
+        for (chain, want) in cases {
+            let secret = format!("bip39={}", m);
+            assert_eq!(
+                address_for_secret(chain, &secret, Network::Mainnet).as_deref(),
+                Some(want),
+                "{:?}",
+                chain
+            );
+        }
     }
 
     #[test]

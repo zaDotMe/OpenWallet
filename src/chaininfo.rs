@@ -67,6 +67,8 @@ pub fn fetch(chain: Chain, addr: &str, net: Network) -> WalletInfo {
         Chain::Doge => altcoin(if net.testnet() { "DOGETEST" } else { "DOGE" }, "DOGE", addr),
         Chain::Cosmos => cosmos(addr, net),
         Chain::Xrp => xrp(addr, net),
+        Chain::Bch => bch(addr, net),
+        Chain::Kaspa => kaspa(addr, net),
     };
     match res {
         Ok(mut i) => {
@@ -75,6 +77,24 @@ pub fn fetch(chain: Chain, addr: &str, net: Network) -> WalletInfo {
         }
         Err(e) => WalletInfo { error: Some(e), ..Default::default() },
     }
+}
+
+fn kaspa(addr: &str, net: Network) -> Result<WalletInfo, String> {
+    let base = crate::models::endpoint(
+        "OCW_KASPA_API",
+        if net.testnet() { "https://api-tn10.kaspa.org" } else { "https://api.kaspa.org" },
+    );
+    let v = get_json(&format!("{}/addresses/{}/balance", base, addr))?;
+    let sompi = v["balance"].as_u64().unwrap_or(0) as u128;
+    Ok(WalletInfo { balance: Some(fmt_units(sompi, 8, "KAS")), ..Default::default() })
+}
+
+fn bch(addr: &str, net: Network) -> Result<WalletInfo, String> {
+    let base = crate::models::endpoint("OCW_BCH_API", "https://api.blockchair.com");
+    let netp = if net.testnet() { "bitcoin-cash/testnet" } else { "bitcoin-cash" };
+    let v = get_json(&format!("{}/{}/dashboards/address/{}", base, netp, addr))?;
+    let sat = v["data"][addr]["address"]["balance"].as_u64().unwrap_or(0);
+    Ok(WalletInfo { balance: Some(fmt_units(sat as u128, 8, "BCH")), ..Default::default() })
 }
 
 fn xrp(addr: &str, net: Network) -> Result<WalletInfo, String> {

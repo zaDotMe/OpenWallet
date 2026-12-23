@@ -2801,6 +2801,8 @@ pub fn explorer_url(chain: models::Chain, addr: &str, net: models::Network) -> S
             Doge => format!("https://blockchair.com/dogecoin-testnet/address/{}", addr),
             Cosmos => format!("https://explorer.theta-testnet.polypore.xyz/accounts/{}", addr),
             Xrp => format!("https://test.bithomp.com/explorer/{}", addr),
+            Bch => format!("https://blockchair.com/bitcoin-cash/testnet/address/{}", addr),
+            Kaspa => format!("https://explorer-tn10.kaspa.org/addresses/{}", addr),
         };
     }
     match chain {
@@ -2813,6 +2815,8 @@ pub fn explorer_url(chain: models::Chain, addr: &str, net: models::Network) -> S
         Doge => format!("https://dogechain.info/address/{}", addr),
         Cosmos => format!("https://atomscan.com/cosmos/accounts/{}", addr),
         Xrp => format!("https://xrpscan.com/account/{}", addr),
+        Bch => format!("https://blockchair.com/bitcoin-cash/address/{}", addr),
+        Kaspa => format!("https://explorer.kaspa.org/addresses/{}", addr),
     }
 }
 
@@ -2848,6 +2852,8 @@ pub fn py_chain(chain: models::Chain) -> &'static str {
         Doge => "doge",
         Cosmos => "cosmos",
         Xrp => "xrp",
+        Bch => "bch",
+        Kaspa => "kaspa",
     }
 }
 
@@ -2997,6 +3003,8 @@ fn importer_hint(chain: models::Chain) -> &'static str {
         Trx => "TronLink (private key hex)",
         Cosmos => "Keplr / Leap (mnemonic BIP39 atau private key hex)",
         Xrp => "Xaman / XRPL wallet (family seed atau private key hex)",
+        Bch => "Electron Cash / Bitcoin.com Wallet (WIF)",
+        Kaspa => "Kaspa wallet resmi (mnemonic BIP39 / private key hex)",
     }
 }
 
