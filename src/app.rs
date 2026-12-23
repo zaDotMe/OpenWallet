@@ -33,6 +33,7 @@ pub enum Dialog {
     Password { creating: bool, input: String, confirm: String, field: usize, error: Option<String> },
     Import { chain_i: usize, secret: String, name: String, field: usize, watch: bool, error: Option<String> },
     Generate { chain_i: usize, secret: String, address: String, error: Option<String> },
+    MnemonicImport { chain_i: usize, words: Vec<String>, word_count: usize, active: usize, name: String, error: Option<String> },
     Settings { sel: usize },
     Send { idx: usize, to: String, amount: String, fee: String, field: usize, confirm: bool, error: Option<String>, result: Option<String> },
     SendNft { idx: usize, contract: String, token_id: String, to: String, gas: String, field: usize, confirm: bool, error: Option<String>, result: Option<String> },
@@ -438,6 +439,17 @@ impl App {
                     *watch = !*watch;
                     *error = None;
                 }
+                KeyCode::F(4) => {
+                    self.dialog = Dialog::MnemonicImport {
+                        chain_i: *chain_i,
+                        words: vec![String::new(); 12],
+                        word_count: 12,
+                        active: 0,
+                        name: String::new(),
+                        error: None,
+                    };
+                    return true;
+                }
                 KeyCode::Tab => *field = (*field + 1) % 3,
                 KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down if *field == 0 => {
                     let n = all_chains().len();
@@ -782,6 +794,98 @@ impl App {
                 },
                 _ => {}
             },
+            Dialog::MnemonicImport { chain_i, words, word_count, active, name, error } => {
+                let cols = if *word_count == 12 { 2 } else { 3 };
+                match key.code {
+                    KeyCode::Esc => keep = false,
+                    KeyCode::F(2) => {
+                        *word_count = if *word_count == 12 { 24 } else { 12 };
+                        words.resize(*word_count, String::new());
+                        *active = 0;
+                        *error = None;
+                    }
+                    KeyCode::F(3) => {
+                        let n = all_chains().len();
+                        *chain_i = (*chain_i + 1) % n;
+                        *error = None;
+                    }
+                    KeyCode::Tab | KeyCode::Right => {
+                        *active = (*active + 1).min(*word_count - 1);
+                    }
+                    KeyCode::BackTab | KeyCode::Left => {
+                        *active = active.saturating_sub(1);
+                    }
+                    KeyCode::Up => {
+                        *active = active.saturating_sub(cols);
+                    }
+                    KeyCode::Down => {
+                        *active = (*active + cols).min(*word_count - 1);
+                    }
+                    KeyCode::Char(' ') => {
+                        if !words[*active].is_empty() {
+                            *active = (*active + 1).min(*word_count - 1);
+                        }
+                    }
+                    KeyCode::Backspace => {
+                        if words[*active].is_empty() {
+                            if *active > 0 {
+                                *active -= 1;
+                            }
+                        } else {
+                            words[*active].pop();
+                        }
+                    }
+                    KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        if words[*active].chars().count() < 24 {
+                            words[*active].push(c.to_ascii_lowercase());
+                        }
+                    }
+                    KeyCode::Enter => {
+                        if let Some(pos) = words.iter().position(|w| w.is_empty()) {
+                            *active = pos;
+                            *error = Some("masih ada kata kosong".into());
+                        } else {
+                            let phrase = words.join(" ");
+                            let spec = all_chains()[*chain_i];
+                            match crypto::parse_secret(spec.id, &phrase, self.network) {
+                                Ok(norm) => match crypto::address_for_secret(spec.id, &norm, self.network) {
+                                    Some(addr) => {
+                                        if self.vault.entries.iter().any(|e| e.address == addr) {
+                                            *error = Some("address ini sudah ada di vault".into());
+                                        } else {
+                                            let nm = if name.trim().is_empty() {
+                                                format!("{} mnemonic #{}", spec.title, self.vault.entries.len() + 1)
+                                            } else {
+                                                name.trim().to_string()
+                                            };
+                                            self.vault.entries.push(Entry {
+                                                kind: Kind::Wallet,
+                                                name: nm,
+                                                chain: spec.id,
+                                                address: addr,
+                                                secret: Some(norm),
+                                                note: String::new(),
+                                            });
+                                            self.sel = self.vault.entries.len() - 1;
+                                            if self.save_vault() {
+                                                self.toast("Mnemonic ditambahkan", false);
+                                                keep = false;
+                                            } else {
+                                                self.vault.entries.pop();
+                                                self.clamp_sel();
+                                                *error = Some("gagal menyimpan vault".into());
+                                            }
+                                        }
+                                    }
+                                    None => *error = Some("kunci tidak valid untuk chain ini".into()),
+                                },
+                                Err(e) => *error = Some(e),
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Dialog::Settings { sel } => match key.code {
                 KeyCode::Esc => {
                     self.persist_settings();
@@ -922,6 +1026,15 @@ impl App {
                 2 => push_capped(name, &clean, 64),
                 _ => {}
             },
+            Dialog::MnemonicImport { words, word_count, active, .. } => {
+                for w in clean.split_whitespace() {
+                    if *active >= *word_count {
+                        break;
+                    }
+                    words[*active] = w.to_ascii_lowercase();
+                    *active = (*active + 1).min(*word_count - 1);
+                }
+            }
             Dialog::Send { to, amount, fee, field, confirm, .. } if !*confirm => match *field {
                 0 => push_capped(to, &clean, 120),
                 1 => push_capped(amount, &clean, 40),
@@ -2302,6 +2415,57 @@ impl App {
                 }
                 put(f, Paragraph::new(lines), inner);
             }
+            Dialog::MnemonicImport { chain_i, words, word_count, active, name, error } => {
+                let w = 76u16.min(area.width.saturating_sub(2));
+                let h = 20u16.min(area.height.saturating_sub(2));
+                let r = center(area, w, h);
+                put(f, Clear, r);
+                put(f, Block::default().style(ratatui::style::Style::default().bg(bg(t.bg_raised))), r);
+                let inner = Rect { x: r.x + 3, y: r.y + 1, width: r.width.saturating_sub(6), height: r.height.saturating_sub(2) };
+                let spec = all_chains()[*chain_i];
+                let cols = if *word_count == 12 { 2 } else { 3 };
+                let rows = word_count / cols;
+                let mut lines = vec![
+                    Line::from(vec![
+                        Span::styled(format!("Import mnemonic ({} kata)", word_count), st_bold(t.primary)),
+                        Span::styled("   esc batal", st(t.muted)),
+                    ]),
+                    Line::from(vec![
+                        Span::styled("chain  ", st(t.muted)),
+                        Span::styled(spec.title, ratatui::style::Style::default().fg(fg(spec.accent))),
+                        Span::styled("   F3 ganti · F2 12/24", st(t.faint)),
+                    ]),
+                    Line::from(""),
+                ];
+                let cell_w = ((inner.width as usize).saturating_sub(2)) / cols;
+                for row in 0..rows {
+                    let mut spans: Vec<Span> = Vec::new();
+                    for col in 0..cols {
+                        let i = row * cols + col;
+                        let word = words.get(i).map(|w| w.as_str()).unwrap_or("");
+                        let text = format!("{:>2}. {}", i + 1, word);
+                        let padded = format!("{:<width$}", text, width = cell_w.saturating_sub(1));
+                        if i == *active {
+                            spans.push(Span::styled(
+                                format!(" {} ", padded),
+                                ratatui::style::Style::default().fg(fg(t.primary_sel)).bg(bg(t.bg_sel)),
+                            ));
+                        } else {
+                            spans.push(Span::styled(format!(" {}", padded), if word.is_empty() { st(t.faint) } else { st(t.text) }));
+                        }
+                    }
+                    lines.push(Line::from(spans));
+                }
+                lines.push(Line::from(""));
+                if let Some(e) = error {
+                    lines.push(Line::from(Span::styled(e.clone(), st(t.error))));
+                }
+                lines.push(Line::from(Span::styled(
+                    format!("spasi = pindah field · backspace mundur · enter simpan · nama: {}", if name.is_empty() { "otomatis" } else { name.as_str() }),
+                    st(t.muted),
+                )));
+                put(f, Paragraph::new(lines), inner);
+            }
             Dialog::Settings { sel } => {
                 let w = 74u16.min(area.width.saturating_sub(2));
                 let h = 17u16.min(area.height.saturating_sub(2));
@@ -2664,6 +2828,7 @@ impl Drop for App {
             }
             Dialog::Import { secret, .. } => secret.zeroize(),
             Dialog::Generate { secret, .. } => secret.zeroize(),
+            Dialog::MnemonicImport { words, .. } => words.iter_mut().for_each(|w| w.zeroize()),
             _ => {}
         }
         if let Some((_, s, _)) = self.last_found.as_mut() {
@@ -2856,6 +3021,10 @@ mod tests {
         term.draw(|f| a.render(f, f.area())).unwrap();
         a.dialog = Dialog::SendNft { idx: 0, contract: "0xabc".into(), token_id: "1".into(), to: "0xdef".into(), gas: "1".into(), field: 2, confirm: true, error: None, result: None };
         term.draw(|f| a.render(f, f.area())).unwrap();
+        a.dialog = Dialog::MnemonicImport { chain_i: 0, words: vec!["abandon".into(); 12], word_count: 12, active: 3, name: String::new(), error: Some("x".into()) };
+        term.draw(|f| a.render(f, f.area())).unwrap();
+        a.dialog = Dialog::MnemonicImport { chain_i: 4, words: vec!["word".into(); 24], word_count: 24, active: 22, name: String::new(), error: None };
+        term.draw(|f| a.render(f, f.area())).unwrap();
 
         let mut small = Terminal::new(TestBackend::new(30, 10)).unwrap();
         a.mode = Mode::Home;
@@ -3004,6 +3173,53 @@ mod tests {
                 assert!(error.as_deref().unwrap_or("").contains("MAINNET"));
             }
             _ => panic!("dialog harus tetap terbuka"),
+        }
+    }
+
+    #[test]
+    fn mnemonic_fields_navigate() {
+        use crossterm::event::KeyCode;
+        let mut a = App::new();
+        a.dialog = Dialog::None;
+        a.locked = false;
+        a.mode = Mode::Vault;
+        a.on_key(KeyEvent::from(KeyCode::Char('i')));
+        a.on_key(KeyEvent::from(KeyCode::F(4)));
+        assert!(matches!(a.dialog, Dialog::MnemonicImport { .. }));
+        for c in "abandon".chars() {
+            a.on_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        a.on_key(KeyEvent::from(KeyCode::Char(' ')));
+        match &a.dialog {
+            Dialog::MnemonicImport { active, words, .. } => {
+                assert_eq!(*active, 1);
+                assert_eq!(words[0], "abandon");
+            }
+            _ => panic!("harus tetap di dialog mnemonic"),
+        }
+        // backspace di field kosong -> mundur otomatis
+        a.on_key(KeyEvent::from(KeyCode::Backspace));
+        match &a.dialog {
+            Dialog::MnemonicImport { active, .. } => assert_eq!(*active, 0),
+            _ => panic!(),
+        }
+        // paste banyak kata -> mengisi field berurutan
+        a.on_paste("abandon ability able about above absent");
+        match &a.dialog {
+            Dialog::MnemonicImport { words, active, .. } => {
+                assert_eq!(words[1], "ability");
+                assert_eq!(*active, 6);
+            }
+            _ => panic!(),
+        }
+        // F2 ganti 12/24
+        a.on_key(KeyEvent::from(KeyCode::F(2)));
+        match &a.dialog {
+            Dialog::MnemonicImport { word_count, words, .. } => {
+                assert_eq!(*word_count, 24);
+                assert_eq!(words.len(), 24);
+            }
+            _ => panic!(),
         }
     }
 
