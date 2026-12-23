@@ -2,6 +2,7 @@
 mod app;
 mod chaininfo;
 mod crypto;
+mod i18n;
 mod models;
 mod ui;
 mod tx;

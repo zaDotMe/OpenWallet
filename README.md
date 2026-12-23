@@ -126,7 +126,7 @@ BTC · ETH Sepolia · SOL Devnet · Gram/TON · TRX Nile · LTC · DOGE
 cargo test
 ```
 
-46 tes jalan (+9 live/print yang di-ignore): vektor resmi BIP84/BIP86/BIP350, BIP39/BIP44/BIP32/SLIP-0010,
+47 tes jalan (+9 live/print yang di-ignore): vektor resmi BIP84/BIP86/BIP350, BIP39/BIP44/BIP32/SLIP-0010,
 EIP-55, WIF, TRON, Ed25519 RFC 8032, TON W5/v4r2/mnemonic (`@ton/core`, `@ton/crypto`, `@ton/ton`),
 BOC parser, enkripsi vault, render TUI 1x1, 5x3, 10x5, 20x6, 30x10, 100x32, mouse, dan vanity BTC/SOL.
 

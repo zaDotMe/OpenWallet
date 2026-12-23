@@ -33,6 +33,7 @@ pub enum Dialog {
     Password { creating: bool, input: String, confirm: String, field: usize, error: Option<String> },
     Import { chain_i: usize, secret: String, name: String, field: usize, watch: bool, error: Option<String> },
     Generate { chain_i: usize, secret: String, address: String, error: Option<String> },
+    Settings { sel: usize },
     Send { idx: usize, to: String, amount: String, fee: String, field: usize, confirm: bool, error: Option<String>, result: Option<String> },
     SendNft { idx: usize, contract: String, token_id: String, to: String, gas: String, field: usize, confirm: bool, error: Option<String>, result: Option<String> },
     Help,
@@ -81,12 +82,22 @@ pub struct App {
 
 impl App {
     pub fn new() -> App {
-        let threads = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(2)
-            .clamp(1, 16);
+        let settings = load_settings();
+        let lang = crate::i18n::Lang::from_code(settings.lang.as_deref().unwrap_or("en"));
+        crate::i18n::set(lang);
+        let threads = settings.threads.unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(2)
+                .clamp(1, 16)
+        });
+        let network = match settings.network.as_deref() {
+            Some("testnet") => models::Network::Testnet,
+            Some("signet") => models::Network::Signet,
+            _ => models::Network::Mainnet,
+        };
         let mut app = App {
-            dark: true,
+            dark: settings.dark.unwrap_or(true),
             mode: Mode::Home,
             home_i: 0,
             hits: std::cell::RefCell::new(Vec::new()),
@@ -98,8 +109,8 @@ impl App {
             chain_i: 0,
             prefix: String::new(),
             threads,
-            ton_mnemonic: true,
-            network: models::Network::Mainnet,
+            ton_mnemonic: settings.ton_mnemonic.unwrap_or(true),
+            network,
             field: Field::Prefix,
             hunter: None,
             tick: 0,
@@ -125,6 +136,23 @@ impl App {
             };
         }
         app
+    }
+
+    fn persist_settings(&self) {
+        save_settings(&Settings {
+            lang: Some(crate::i18n::current().code().to_string()),
+            dark: Some(self.dark),
+            network: Some(
+                match self.network {
+                    models::Network::Mainnet => "mainnet",
+                    models::Network::Testnet => "testnet",
+                    models::Network::Signet => "signet",
+                }
+                .to_string(),
+            ),
+            threads: Some(self.threads),
+            ton_mnemonic: Some(self.ton_mnemonic),
+        });
     }
 
     pub fn on_tick(&mut self) {
@@ -754,6 +782,47 @@ impl App {
                 },
                 _ => {}
             },
+            Dialog::Settings { sel } => match key.code {
+                KeyCode::Esc => {
+                    self.persist_settings();
+                    keep = false;
+                }
+                KeyCode::Up | KeyCode::Char('k') => *sel = (*sel + 7) % 8,
+                KeyCode::Down | KeyCode::Char('j') => *sel = (*sel + 1) % 8,
+                KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
+                    let forward = !matches!(key.code, KeyCode::Left);
+                    match *sel {
+                        0 => {
+                            use crate::i18n::Lang;
+                            let next = if forward {
+                                crate::i18n::current().next()
+                            } else {
+                                match crate::i18n::current() {
+                                    Lang::En => Lang::Id,
+                                    Lang::Id => Lang::En,
+                                }
+                            };
+                            crate::i18n::set(next);
+                        }
+                        1 => self.dark = !self.dark,
+                        2 => {
+                            self.network = self.network.toggle();
+                            self.info_cache.clear();
+                            self.info_rx = None;
+                        }
+                        3 => {
+                            if forward {
+                                self.threads = (self.threads + 1).min(32);
+                            } else {
+                                self.threads = self.threads.saturating_sub(1).max(1);
+                            }
+                         }
+                        4 => self.ton_mnemonic = !self.ton_mnemonic,
+                        _ => {}
+                    }
+                }
+                _ => {}
+            },
             Dialog::Help => {
                 if matches!(key.code, KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?')) {
                     keep = false;
@@ -874,23 +943,25 @@ impl App {
         }
     }
 
-    fn home_items(&self) -> Vec<(&'static str, &'static str)> {
+    fn home_items(&self) -> Vec<(&'static str, String)> {
+        let t = |k: &str| crate::i18n::t(k);
         vec![
             (
                 "enter",
                 if !vault_exists_now() {
-                    "buat vault"
+                    t("home.create")
                 } else if self.locked {
-                    "buka vault"
+                    t("home.open")
                 } else {
-                    "lihat wallet"
+                    t("home.list")
                 },
             ),
-            ("i", "import wallet"),
-            ("a", "auto wallet (generate address)"),
-            ("v", "vanity finder"),
-            ("?", "help"),
-            ("q", "keluar"),
+            ("i", t("home.import")),
+            ("a", t("home.auto")),
+            ("v", t("home.vanity")),
+            ("?", t("home.help")),
+            (",", t("home.settings")),
+            ("q", t("home.quit")),
         ]
     }
 
@@ -933,6 +1004,7 @@ impl App {
             }
             3 => self.mode = Mode::Finder,
             4 => self.dialog = Dialog::Help,
+            5 => self.dialog = Dialog::Settings { sel: 0 },
             _ => self.request_quit(),
         }
     }
@@ -1001,6 +1073,7 @@ impl App {
             KeyCode::Char('i') => self.activate_home(1),
             KeyCode::Char('a') => self.activate_home(2),
             KeyCode::Char('v') => self.mode = Mode::Finder,
+            KeyCode::Char(',') => self.dialog = Dialog::Settings { sel: 0 },
             KeyCode::Char('?') => self.dialog = Dialog::Help,
             KeyCode::F(2) if vault::exists() && self.locked => self.dialog = Dialog::ConfirmReset { error: None },
             KeyCode::Char('q') => self.request_quit(),
@@ -1459,8 +1532,8 @@ impl App {
         let mut entry_line: Vec<usize> = vec![0; self.vault.entries.len()];
         let groups = models::entry_groups(&self.vault.entries);
         if groups.is_empty() {
-            lines.push(Line::from(Span::styled("belum ada wallet", st(t.muted))));
-            lines.push(Line::from(Span::styled("tekan i / a untuk wallet baru", st(t.faint))));
+            lines.push(Line::from(Span::styled(crate::i18n::t("vault.no_wallet"), st(t.muted))));
+            lines.push(Line::from(Span::styled(crate::i18n::t("vault.new_hint"), st(t.faint))));
         }
         for (chain, idxs) in groups {
             let gspec = chain_spec(chain);
@@ -1548,10 +1621,10 @@ impl App {
         let Some(e) = self.entry() else {
             put(f, 
                 Paragraph::new(vec![
-                    Line::from(Span::styled("Vault kosong", st_bold(t.text))),
+                    Line::from(Span::styled(crate::i18n::t("vault.empty"), st_bold(t.text))),
                     Line::from(""),
-                    Line::from(Span::styled("Tekan i untuk import WIF / private key,", st(t.muted))),
-                    Line::from(Span::styled("atau v untuk cari vanity address.", st(t.muted))),
+                    Line::from(Span::styled(crate::i18n::t("vault.empty_hint1"), st(t.muted))),
+                    Line::from(Span::styled(crate::i18n::t("vault.empty_hint2"), st(t.muted))),
                 ]),
                 inner,
             );
@@ -1590,7 +1663,7 @@ impl App {
         let mut actions = vec![
             Line::from(match spec.warning {
                 Some(w) => Span::styled(format!("⚠ {}", w), st(t.warning)),
-                None => Span::styled("Aksi", st_bold(t.text)),
+                None => Span::styled(crate::i18n::t("vault.actions"), st_bold(t.text)),
             }),
             Line::from(""),
             Line::from(vec![Span::styled("c", st(t.text)), Span::styled("  copy address", st(t.muted))]),
@@ -1610,19 +1683,19 @@ impl App {
             Some(info) => {
                 if let Some(b) = &info.balance {
                     actions.push(Line::from(vec![
-                        Span::styled("saldo    ", st(t.muted)),
+                        Span::styled(format!("{:<9}", crate::i18n::t("vault.balance")), st(t.muted)),
                         Span::styled(b.clone(), st(t.success)),
                     ]));
                 }
                 if let Some(n) = info.nfts {
                     actions.push(Line::from(vec![
-                        Span::styled("nft      ", st(t.muted)),
+                        Span::styled(format!("{:<9}", crate::i18n::t("vault.nfts")), st(t.muted)),
                         Span::styled(format!("{} item", n), st(t.text)),
                     ]));
                 }
                 if let Some(d) = &info.domain {
                     actions.push(Line::from(vec![
-                        Span::styled("domain   ", st(t.muted)),
+                        Span::styled(format!("{:<9}", crate::i18n::t("vault.domain")), st(t.muted)),
                         Span::styled(d.clone(), st(t.info)),
                     ]));
                 }
@@ -1630,7 +1703,7 @@ impl App {
                     actions.push(Line::from(Span::styled(format!("info gagal: {}", err), st(t.error))));
                 }
                 if !info.history.is_empty() {
-                    actions.push(Line::from(Span::styled("riwayat", st(t.muted))));
+                    actions.push(Line::from(Span::styled(crate::i18n::t("vault.history"), st(t.muted))));
                     for (a, b) in info.history.iter().take(6) {
                         actions.push(Line::from(vec![
                             Span::styled("  ", st(t.muted)),
@@ -1643,7 +1716,11 @@ impl App {
             None => {
                 let loading = self.info_rx.as_ref().map(|(a, _)| a == &e.address).unwrap_or(false);
                 actions.push(Line::from(Span::styled(
-                    if loading { "memuat info… (API publik)" } else { "tekan r untuk muat info wallet" },
+                    if loading {
+                        crate::i18n::t("vault.loading_info")
+                    } else {
+                        crate::i18n::t("vault.load_info_hint")
+                    },
                     st(t.muted),
                 )));
             }
@@ -1712,12 +1789,12 @@ impl App {
         let spec = all_chains()[self.chain_i];
         let cs = crypto::case_sensitive(spec.id);
         let mut lines: Vec<Line> = Vec::new();
-        lines.push(Line::from(vec![Span::styled("Vanity address", st_bold(t.text)), Span::styled("  generate kunci lokal sampai address cocok", st(t.muted))]));
+        lines.push(Line::from(vec![Span::styled(crate::i18n::t("finder.title"), st_bold(t.text)), Span::styled(format!("  {}", crate::i18n::t("finder.subtitle")), st(t.muted))]));
         lines.push(Line::from(""));
         let field_mark = |f: Field| if self.field == f { Span::styled("▶ ", st(t.primary_sel)) } else { Span::styled("  ", st(t.muted)) };
         lines.push(Line::from(vec![
             field_mark(Field::Chain),
-            Span::styled("chain    ", st(t.muted)),
+            Span::styled(format!("{:<8} ", crate::i18n::t("finder.chain")), st(t.muted)),
             Span::styled("◀ ", st(t.muted)),
             Span::styled(spec.title, ratatui::style::Style::default().fg(fg(spec.accent)).add_modifier(ratatui::style::Modifier::BOLD)),
             Span::styled(" ▶", st(t.muted)),
@@ -1753,14 +1830,14 @@ impl App {
         let cursor = if self.field == Field::Prefix { "█" } else { "" };
         lines.push(Line::from(vec![
             field_mark(Field::Prefix),
-            Span::styled("prefix   ", st(t.muted)),
+            Span::styled(format!("{:<8} ", crate::i18n::t("finder.prefix")), st(t.muted)),
             Span::styled(spec.base, st(t.muted)),
             Span::styled(format!("{}{}", self.prefix, cursor), st(t.success)),
             Span::styled(format!("   {}", if cs { "case-sensitive" } else { "case-insensitive" }), st(t.faint)),
         ]));
         lines.push(Line::from(vec![
             field_mark(Field::Threads),
-            Span::styled("threads  ", st(t.muted)),
+            Span::styled(format!("{:<8} ", crate::i18n::t("finder.threads")), st(t.muted)),
             Span::styled("◀ ", st(t.muted)),
             Span::styled(format!("{}", self.threads), st_bold(t.text)),
             Span::styled(" ▶", st(t.muted)),
@@ -1772,27 +1849,27 @@ impl App {
             if h.running {
                 lines.push(Line::from(vec![
                     Span::styled(format!("{} ", spinner(self.tick)), st(t.warning)),
-                    Span::styled("mencari ", st(t.warning)),
+                    Span::styled(format!("{} ", crate::i18n::t("finder.searching")), st(t.warning)),
                     Span::styled(&h.target, st(t.text)),
                 ]));
                 lines.push(Line::from(""));
                 lines.push(Line::from(vec![
-                    Span::styled("  tries   ", st(t.muted)),
+                    Span::styled(format!("  {:<7} ", crate::i18n::t("finder.tries")), st(t.muted)),
                     Span::styled(format!("{:>12}", fmt_num(h.tries.load(std::sync::atomic::Ordering::Relaxed))), st_bold(t.text)),
                 ]));
                 lines.push(Line::from(vec![
-                    Span::styled("  speed   ", st(t.muted)),
+                    Span::styled(format!("  {:<7} ", crate::i18n::t("finder.speed")), st(t.muted)),
                     Span::styled(format!("{:>8} addr/s", fmt_num(h.speed() as u64)), st_bold(t.text)),
                 ]));
                 lines.push(Line::from(vec![
-                    Span::styled("  ETA     ", st(t.muted)),
+                    Span::styled(format!("  {:<7} ", crate::i18n::t("finder.eta")), st(t.muted)),
                     Span::styled(
                         format!("≈ {}", fmt_eta(expected_tries(spec.id, self.prefix.chars().count()) / h.speed().max(1.0))),
                         st(t.text),
                     ),
                 ]));
                 lines.push(Line::from(vec![
-                    Span::styled("  waktu   ", st(t.muted)),
+                    Span::styled(format!("  {:<7} ", crate::i18n::t("finder.time")), st(t.muted)),
                     Span::styled(fmt_time(h.elapsed()), st(t.text)),
                 ]));
                 lines.push(Line::from(""));
@@ -1801,10 +1878,10 @@ impl App {
                     Span::styled(" stop", st(t.muted)),
                 ]));
             } else if let Some((addr, secret, _, secs)) = h.result.as_ref() {
-                lines.push(Line::from(vec![Span::styled("✔ ", st(t.success)), Span::styled("DITEMUKAN", st_bold(t.success))]));
+                lines.push(Line::from(vec![Span::styled("✔ ", st(t.success)), Span::styled(crate::i18n::t("finder.found"), st_bold(t.success))]));
                 lines.push(Line::from(""));
-                lines.push(Line::from(vec![Span::styled("  address  ", st(t.muted)), Span::styled(addr, st_bold(t.success))]));
-                lines.push(Line::from(vec![Span::styled("  secret   ", st(t.muted)), Span::styled(truncate(secret, (inner.width as usize).saturating_sub(12)), st(t.warning))]));
+                lines.push(Line::from(vec![Span::styled(format!("  {:<9}", crate::i18n::t("finder.address")), st(t.muted)), Span::styled(addr, st_bold(t.success))]));
+                lines.push(Line::from(vec![Span::styled(format!("  {:<9}", crate::i18n::t("finder.secret")), st(t.muted)), Span::styled(truncate(secret, (inner.width as usize).saturating_sub(12)), st(t.warning))]));
                 lines.push(Line::from(vec![Span::styled("  waktu    ", st(t.muted)), Span::styled(format!("{:.1}s", secs), st(t.text))]));
                 lines.push(Line::from(""));
                 let (save_label, save_color) = if self.found_saved {
@@ -1852,13 +1929,13 @@ impl App {
             ]));
             lines.push(Line::from(""));
             lines.push(Line::from(vec![
-                Span::styled("target  ", st(t.muted)),
+                Span::styled(format!("{} ", crate::i18n::t("finder.target")), st(t.muted)),
                 Span::styled(crypto::target_for(spec.id, if self.prefix.is_empty() { "..." } else { &self.prefix }, self.network), st(t.info)),
             ]));
             if !self.prefix.is_empty() {
                 let exp = expected_tries(spec.id, self.prefix.chars().count());
                 lines.push(Line::from(vec![
-                    Span::styled("kesulitan ", st(t.muted)),
+                    Span::styled(format!("{} ", crate::i18n::t("finder.difficulty")), st(t.muted)),
                     Span::styled(format!("≈ 1 dari {}", fmt_num(exp as u64)), st(t.text)),
                 ]));
             }
@@ -2043,7 +2120,7 @@ impl App {
                     ]),
                     Line::from(""),
                     Line::from(vec![
-                        Span::styled("chain    ", st(t.muted)),
+                        Span::styled(format!("{:<8} ", crate::i18n::t("finder.chain")), st(t.muted)),
                         Span::styled("◀ ", st(t.muted)),
                         Span::styled(spec.title, ratatui::style::Style::default().fg(fg(spec.accent)).add_modifier(ratatui::style::Modifier::BOLD)),
                         Span::styled(" ▶", st(t.muted)),
@@ -2223,6 +2300,68 @@ impl App {
                         lines.push(Line::from(Span::styled("⚠ MAINNET: DANA SUNGGUHAN", st(t.error))));
                     }
                 }
+                put(f, Paragraph::new(lines), inner);
+            }
+            Dialog::Settings { sel } => {
+                let w = 74u16.min(area.width.saturating_sub(2));
+                let h = 17u16.min(area.height.saturating_sub(2));
+                let r = center(area, w, h);
+                put(f, Clear, r);
+                put(f, Block::default().style(ratatui::style::Style::default().bg(bg(t.bg_raised))), r);
+                let inner = Rect { x: r.x + 3, y: r.y + 1, width: r.width.saturating_sub(6), height: r.height.saturating_sub(2) };
+                let l = |k: &str| crate::i18n::t(k);
+                let items: Vec<(String, String)> = vec![
+                    (l("settings.language"), crate::i18n::current().label().to_string()),
+                    (l("settings.theme"), if self.dark { l("settings.theme_dark") } else { l("settings.theme_light") }),
+                    (l("settings.network"), self.network.label().to_string()),
+                    (l("settings.threads"), self.threads.to_string()),
+                    (l("settings.ton_mode"), if self.ton_mnemonic { l("settings.ton_mnemonic") } else { l("settings.ton_raw") }),
+                    (l("settings.endpoints"), "OCW_* env".to_string()),
+                    (l("settings.vault_path"), vault::vault_path().display().to_string()),
+                    (l("settings.version"), VERSION.to_string()),
+                ];
+                let mut lines = vec![
+                    Line::from(vec![
+                        Span::styled(l("settings.title"), st_bold(t.text)),
+                        Span::styled("   esc", st(t.muted)),
+                    ]),
+                    Line::from(""),
+                ];
+                for (i, (label, val)) in items.iter().enumerate() {
+                    let selected = i == *sel;
+                    let style = if selected {
+                        ratatui::style::Style::default().fg(fg(t.primary_sel)).bg(bg(t.bg_sel))
+                    } else {
+                        st(t.text)
+                    };
+                    lines.push(Line::from(vec![
+                        Span::styled(if selected { "▶ " } else { "  " }, st(t.muted)),
+                        Span::styled(format!("{:<14}", label), if selected { style } else { st(t.muted) }),
+                        Span::styled(" ◀ ", st(t.muted)),
+                        Span::styled(truncate(val, (inner.width as usize).saturating_sub(28)), style),
+                        Span::styled(" ▶", st(t.muted)),
+                    ]));
+                }
+                lines.push(Line::from(""));
+                if *sel == 5 {
+                    lines.push(Line::from(Span::styled(l("settings.endpoints_hint"), st(t.muted))));
+                    for (env, def) in [
+                        ("OCW_BTC_ESPLORA", "mempool.space"),
+                        ("OCW_ETH_RPC", "publicnode"),
+                        ("OCW_SOL_RPC", "solana"),
+                        ("OCW_TON_API", "tonapi"),
+                        ("OCW_TRON_API", "trongrid"),
+                    ] {
+                        lines.push(Line::from(vec![
+                            Span::styled(format!("  {:<18}", env), st(t.text)),
+                            Span::styled(def, st(t.faint)),
+                        ]));
+                    }
+                }
+                if *sel == 0 {
+                    lines.push(Line::from(Span::styled(l("settings.lang_hint"), st(t.muted))));
+                }
+                lines.push(Line::from(Span::styled(l("settings.hint"), st(t.muted))));
                 put(f, Paragraph::new(lines), inner);
             }
             Dialog::ConfirmReset { error } => {
@@ -2596,6 +2735,36 @@ fn _keep_imports() {
 
 fn vault_exists_now() -> bool {
     vault::exists()
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Settings {
+    lang: Option<String>,
+    dark: Option<bool>,
+    network: Option<String>,
+    threads: Option<usize>,
+    ton_mnemonic: Option<bool>,
+}
+
+fn settings_path() -> PathBuf {
+    crate::vault::vault_path().with_file_name("settings.json")
+}
+
+fn load_settings() -> Settings {
+    std::fs::read_to_string(settings_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_settings(s: &Settings) {
+    let path = settings_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(txt) = serde_json::to_string_pretty(s) {
+        let _ = std::fs::write(path, txt);
+    }
 }
 
 fn alphabet_size(chain: models::Chain) -> u64 {
