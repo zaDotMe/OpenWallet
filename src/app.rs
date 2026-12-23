@@ -31,9 +31,10 @@ pub enum Field {
 pub enum Dialog {
     None,
     Password { creating: bool, input: String, confirm: String, field: usize, error: Option<String> },
-    Import { chain_i: usize, secret: String, name: String, field: usize, error: Option<String> },
+    Import { chain_i: usize, secret: String, name: String, field: usize, watch: bool, error: Option<String> },
     Generate { chain_i: usize, secret: String, address: String, error: Option<String> },
     Send { idx: usize, to: String, amount: String, fee: String, field: usize, confirm: bool, error: Option<String>, result: Option<String> },
+    SendNft { idx: usize, contract: String, token_id: String, to: String, gas: String, field: usize, confirm: bool, error: Option<String>, result: Option<String> },
     Help,
     ConfirmDelete { idx: usize },
     ConfirmReset { error: Option<String> },
@@ -403,8 +404,12 @@ impl App {
                     _ => {}
                 }
             }
-            Dialog::Import { chain_i, secret, name, field, error } => match key.code {
+            Dialog::Import { chain_i, secret, name, field, watch, error } => match key.code {
                 KeyCode::Esc => keep = false,
+                KeyCode::F(3) => {
+                    *watch = !*watch;
+                    *error = None;
+                }
                 KeyCode::Tab => *field = (*field + 1) % 3,
                 KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down if *field == 0 => {
                     let n = all_chains().len();
@@ -428,6 +433,37 @@ impl App {
                 KeyCode::Enter => {
                     if *field == 0 {
                         *field = 1;
+                    } else if *watch {
+                        let spec = all_chains()[*chain_i];
+                        let addr = secret.trim().to_string();
+                        if let Err(e) = crate::tx_extra::validate_destination(spec.id, &addr, self.network) {
+                            *error = Some(e);
+                        } else if self.vault.entries.iter().any(|e| e.address == addr) {
+                            *error = Some("address ini sudah ada di vault".into());
+                        } else {
+                            let nm = if name.trim().is_empty() {
+                                format!("{} watch #{}", spec.title, self.vault.entries.len() + 1)
+                            } else {
+                                name.trim().to_string()
+                            };
+                            self.vault.entries.push(Entry {
+                                kind: Kind::Watch,
+                                name: nm,
+                                chain: spec.id,
+                                address: addr,
+                                secret: None,
+                                note: String::new(),
+                            });
+                            self.sel = self.vault.entries.len() - 1;
+                            if self.save_vault() {
+                                self.toast("Watch-only ditambahkan", false);
+                                keep = false;
+                            } else {
+                                self.vault.entries.pop();
+                                self.clamp_sel();
+                                *error = Some("gagal menyimpan vault".into());
+                            }
+                        }
                     } else {
                     let spec = all_chains()[*chain_i];
                     match crypto::parse_secret(spec.id, secret, self.network) {
@@ -648,6 +684,76 @@ impl App {
                 KeyCode::Char('n') | KeyCode::Esc => keep = false,
                 _ => {}
             },
+            Dialog::SendNft { idx, contract, token_id, to, gas, field, confirm, error, result } => match key.code {
+                KeyCode::Esc => {
+                    if *confirm {
+                        *confirm = false;
+                    } else {
+                        keep = false;
+                    }
+                }
+                KeyCode::Char('o') if result.is_some() => {
+                    if let Some(txid) = result.as_deref() {
+                        open_url(&crate::tx_extra::tx_explorer_url(models::Chain::Eth, txid, self.network));
+                    }
+                }
+                KeyCode::Char('y') if *confirm => match self.do_send_nft(*idx, contract, token_id, to, gas) {
+                    Ok(txid) => {
+                        *result = Some(txid);
+                        *confirm = false;
+                        *error = None;
+                    }
+                    Err(e) => *error = Some(e),
+                },
+                KeyCode::Char('n') if *confirm => *confirm = false,
+                KeyCode::Tab if !*confirm => *field = (*field + 1) % 4,
+                KeyCode::Backspace if !*confirm => match *field {
+                    0 => {
+                        contract.pop();
+                    }
+                    1 => {
+                        token_id.pop();
+                    }
+                    2 => {
+                        to.pop();
+                    }
+                    3 => {
+                        gas.pop();
+                    }
+                    _ => {}
+                },
+                KeyCode::Enter => {
+                    if result.is_some() {
+                        keep = false;
+                    } else if *confirm {
+                        if !self.network.testnet() {
+                            *error = Some("MAINNET: tekan y untuk benar-benar mengirim".into());
+                        } else {
+                            match self.do_send_nft(*idx, contract, token_id, to, gas) {
+                                Ok(txid) => {
+                                    *result = Some(txid);
+                                    *confirm = false;
+                                    *error = None;
+                                }
+                                Err(e) => *error = Some(e),
+                            }
+                        }
+                    } else if *field < 3 {
+                        *field += 1;
+                    } else {
+                        *confirm = true;
+                        *error = None;
+                    }
+                }
+                KeyCode::Char(c) if !*confirm => match *field {
+                    0 => contract.push(c),
+                    1 => token_id.push(c),
+                    2 => to.push(c),
+                    3 => gas.push(c),
+                    _ => {}
+                },
+                _ => {}
+            },
             Dialog::Help => {
                 if matches!(key.code, KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?')) {
                     keep = false;
@@ -722,6 +828,52 @@ impl App {
         }
     }
 
+    pub fn on_paste(&mut self, text: &str) {
+        self.last_activity = Instant::now();
+        let clean: String = text
+            .chars()
+            .map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c })
+            .filter(|c| !c.is_control())
+            .collect();
+        fn push_capped(s: &mut String, txt: &str, cap: usize) {
+            for c in txt.chars() {
+                if s.chars().count() >= cap {
+                    break;
+                }
+                s.push(c);
+            }
+        }
+        match &mut self.dialog {
+            Dialog::Password { creating, input, confirm, field, .. } => {
+                let target = if *creating && *field == 1 { confirm } else { input };
+                push_capped(target, &clean, 128);
+            }
+            Dialog::Import { secret, name, field, .. } => match *field {
+                1 => push_capped(secret, &clean, 256),
+                2 => push_capped(name, &clean, 64),
+                _ => {}
+            },
+            Dialog::Send { to, amount, fee, field, confirm, .. } if !*confirm => match *field {
+                0 => push_capped(to, &clean, 120),
+                1 => push_capped(amount, &clean, 40),
+                2 => push_capped(fee, &clean, 20),
+                _ => {}
+            },
+            Dialog::SendNft { contract, token_id, to, gas, field, confirm, .. } if !*confirm => match *field {
+                0 => push_capped(contract, &clean, 60),
+                1 => push_capped(token_id, &clean, 40),
+                2 => push_capped(to, &clean, 60),
+                3 => push_capped(gas, &clean, 20),
+                _ => {}
+            },
+            _ => {
+                if self.mode == Mode::Finder && self.field == Field::Prefix {
+                    push_capped(&mut self.prefix, &clean, 16);
+                }
+            }
+        }
+    }
+
     fn home_items(&self) -> Vec<(&'static str, &'static str)> {
         vec![
             (
@@ -765,6 +917,7 @@ impl App {
                         secret: String::new(),
                         name: String::new(),
                         field: 1,
+                        watch: false,
                         error: None,
                     };
                 } else {
@@ -826,6 +979,19 @@ impl App {
         crate::tx_extra::send_testnet(chain, &k, &addr, to, amount, fee, self.network)
     }
 
+    fn do_send_nft(&mut self, idx: usize, contract: &str, token_id: &str, to: &str, gas: &str) -> Result<String, String> {
+        let (chain, addr, secret) = self
+            .vault
+            .entries
+            .get(idx)
+            .map(|e| (e.chain, e.address.clone(), e.secret.clone().unwrap_or_default()))
+            .ok_or("wallet tidak ditemukan")?;
+        let k = crypto::key_for_secret(chain, &secret, self.network).ok_or("kunci tidak bisa dipakai")?;
+        let token: u128 = token_id.trim().parse().map_err(|_| "token id harus angka")?;
+        let gwei = if gas.trim().is_empty() { 0 } else { crate::tx_extra::parse_units(gas, 9)? };
+        crate::tx_extra::send_eth_nft(&k, &addr, contract, to, token, gwei, self.network)
+    }
+
     fn key_home(&mut self, key: KeyEvent) {
         let n = self.home_items().len();
         match key.code {
@@ -867,6 +1033,7 @@ impl App {
                     secret: String::new(),
                     name: String::new(),
                     field: 1,
+                    watch: false,
                     error: None,
                 };
             }
@@ -945,6 +1112,27 @@ impl App {
                 }
             }
             KeyCode::Char('r') => self.request_info(true),
+            KeyCode::Char('T') => {
+                if let Some(e) = self.entry() {
+                    if e.chain == models::Chain::Eth && e.secret.is_some() {
+                        self.dialog = Dialog::SendNft {
+                            idx: self.sel,
+                            contract: String::new(),
+                            token_id: String::new(),
+                            to: String::new(),
+                            gas: "1".into(),
+                            field: 0,
+                            confirm: false,
+                            error: None,
+                            result: None,
+                        };
+                    } else {
+                        self.toast("Kirim NFT hanya untuk ETH/EVM dengan secret", true);
+                    }
+                } else {
+                    self.toast("Belum ada wallet", true);
+                }
+            }
             KeyCode::Char('q') => self.request_quit(),
             _ => {}
         }
@@ -1246,7 +1434,7 @@ impl App {
             Span::styled(format!(" {} ", pos), st(t.text)),
             Span::styled("↑↓ pilih", st(t.muted)),
         ];
-        for (k, label) in [("c", "copy"), ("y", "secret"), ("s", "tampil"), ("o", "web"), ("t", "kirim"), ("r", "info"), ("d", "hapus"), ("i", "import"), ("v", "vanity"), ("l", "lock"), ("?", "help"), ("esc", "home")] {
+        for (k, label) in [("c", "copy"), ("y", "secret"), ("s", "tampil"), ("o", "web"), ("t", "kirim"), ("T", "NFT"), ("r", "info"), ("d", "hapus"), ("i", "import"), ("v", "vanity"), ("l", "lock"), ("?", "help"), ("esc", "home")] {
             spans.push(Span::styled("  ", st(t.muted)));
             spans.extend(ui::key_hint(&t, k, label));
         }
@@ -1409,7 +1597,7 @@ impl App {
             Line::from(vec![Span::styled("y", st(t.text)), Span::styled("  copy secret", st(t.muted))]),
             Line::from(vec![Span::styled("s", st(t.text)), Span::styled("  tampil/sembunyi secret", st(t.muted))]),
             Line::from(vec![Span::styled("o", st(t.text)), Span::styled("  buka explorer / NFT di browser", st(t.muted))]),
-            Line::from(vec![Span::styled("t", st(t.text)), Span::styled("  kirim (testnet)", st(t.muted))]),
+            Line::from(vec![Span::styled("t", st(t.text)), Span::styled("  kirim", st(t.muted)), Span::styled("  ·  T", st(t.muted)), Span::styled(" kirim NFT (EVM)", st(t.muted))]),
             Line::from(vec![Span::styled("l", st(t.text)), Span::styled("  kunci vault", st(t.muted))]),
             Line::from(vec![Span::styled("d", st(t.text)), Span::styled("  hapus wallet", st(t.muted))]),
         ];
@@ -1756,7 +1944,7 @@ impl App {
                 }
                 put(f, Paragraph::new(lines), inner);
             }
-            Dialog::Import { chain_i, secret, name, field, error } => {
+            Dialog::Import { chain_i, secret, name, field, watch, error } => {
                 let w = 68u16.min(area.width.saturating_sub(2));
                 let needed = 10u16 + error.is_some() as u16 + if all_chains()[*chain_i].warning.is_some() { 1 } else { 0 };
                 let h = needed.min(area.height.saturating_sub(2));
@@ -1795,7 +1983,10 @@ impl App {
                     }
                 };
                 let mut lines = vec![
-                    Line::from(vec![Span::styled("Import wallet", st_bold(t.text)), Span::styled("   esc batal", st(t.muted))]),
+                    Line::from(vec![
+                        Span::styled(if *watch { "Watch-only (address saja)" } else { "Import wallet" }, st_bold(t.text)),
+                        Span::styled("   esc batal", st(t.muted)),
+                    ]),
                     Line::from(""),
                     Line::from(vec![
                         mark(0),
@@ -1806,7 +1997,7 @@ impl App {
                     ]),
                     Line::from(vec![
                         mark(1),
-                        Span::styled("secret  ", st(t.muted)),
+                        Span::styled(if *watch { "address " } else { "secret  " }, st(t.muted)),
                         Span::styled(
                             tail_display(&format!("{}{}", secret_shown, if *field == 1 { "█" } else { "" }), (inner.width as usize).saturating_sub(12)),
                             st(t.warning),
@@ -1823,12 +2014,16 @@ impl App {
                 if let Some(e) = error {
                     lines.push(Line::from(Span::styled(e.clone(), st(t.error))));
                 }
-                lines.push(Line::from(Span::styled(accepted_hint(spec.id), st(t.muted))));
+                if *watch {
+                    lines.push(Line::from(Span::styled("alamat publik saja - tidak bisa mengirim dana", st(t.muted))));
+                } else {
+                    lines.push(Line::from(Span::styled(accepted_hint(spec.id), st(t.muted))));
+                }
                 if let Some(w) = spec.warning {
                     lines.push(Line::from(Span::styled(w, st(t.warning))));
                 }
                 lines.push(Line::from(Span::styled(
-                    format!("enter simpan · tab field · alt+s {}", if self.show_secret { "sembunyikan" } else { "tampilkan" }),
+                    format!("enter simpan · tab field · F3 watch-only · alt+s {}", if self.show_secret { "sembunyikan" } else { "tampilkan" }),
                     st(t.muted),
                 )));
                 put(f, Paragraph::new(lines), inner);
@@ -1964,6 +2159,72 @@ impl App {
                 }
                 put(f, Paragraph::new(lines), inner);
             }
+            Dialog::SendNft { idx, contract, token_id, to, gas, field, confirm, error, result } => {
+                let w = 72u16.min(area.width.saturating_sub(2));
+                let h = 14u16.min(area.height.saturating_sub(2));
+                let r = center(area, w, h);
+                put(f, Clear, r);
+                put(f, Block::default().style(ratatui::style::Style::default().bg(bg(t.bg_raised))), r);
+                let inner = Rect { x: r.x + 3, y: r.y + 1, width: r.width.saturating_sub(6), height: r.height.saturating_sub(2) };
+                let from = self.vault.entries.get(*idx).map(|e| e.address.clone()).unwrap_or_default();
+                let mainnet = !self.network.testnet();
+                let mark = |n: usize| if *field == n { Span::styled("▶ ", st(t.primary_sel)) } else { Span::styled("  ", st(t.muted)) };
+                let cur = |n: usize| if *field == n { "█" } else { "" };
+                let mut lines = vec![
+                    Line::from(vec![
+                        Span::styled(
+                            format!("Kirim NFT ERC-721 ({})", self.network.label()),
+                            if mainnet { st_bold(t.error) } else { st_bold(t.primary) },
+                        ),
+                        Span::styled("   esc batal", st(t.muted)),
+                    ]),
+                    Line::from(""),
+                    Line::from(vec![
+                        Span::styled("dari     ", st(t.muted)),
+                        Span::styled(truncate(&from, (inner.width as usize).saturating_sub(10)), st(t.text)),
+                    ]),
+                    Line::from(vec![mark(0), Span::styled("kontrak  ", st(t.muted)), Span::styled(format!("{}{}", contract, cur(0)), st(t.text))]),
+                    Line::from(vec![mark(1), Span::styled("token id ", st(t.muted)), Span::styled(format!("{}{}", token_id, cur(1)), st(t.text))]),
+                    Line::from(vec![mark(2), Span::styled("tujuan   ", st(t.muted)), Span::styled(format!("{}{}", to, cur(2)), st(t.text))]),
+                    Line::from(vec![
+                        mark(3),
+                        Span::styled("gas      ", st(t.muted)),
+                        Span::styled(format!("{}{}", gas, cur(3)), st(t.text)),
+                        Span::styled(" gwei", st(t.muted)),
+                    ]),
+                    Line::from(""),
+                ];
+                if let Some(e) = error {
+                    lines.push(Line::from(Span::styled(e.clone(), st(t.error))));
+                }
+                if *confirm {
+                    lines.push(Line::from(Span::styled("─── konfirmasi ───", st(t.warning))));
+                    lines.push(Line::from(vec![
+                        Span::styled("NFT #", st(t.muted)),
+                        Span::styled(token_id.clone(), st_bold(t.text)),
+                        Span::styled(" → ", st(t.muted)),
+                        Span::styled(truncate(to, (inner.width as usize).saturating_sub(24)), st(t.text)),
+                    ]));
+                    lines.push(Line::from(vec![
+                        Span::styled("y", st(t.text)),
+                        Span::styled(" kirim  ·  ", st(t.muted)),
+                        Span::styled("n", st(t.text)),
+                        Span::styled(" batal", st(t.muted)),
+                    ]));
+                } else if let Some(txid) = result {
+                    lines.push(Line::from(vec![
+                        Span::styled("✔ terkirim: ", st(t.success)),
+                        Span::styled(truncate(txid, (inner.width as usize).saturating_sub(12)), st(t.success)),
+                    ]));
+                    lines.push(Line::from(Span::styled("o buka explorer", st(t.muted))));
+                } else {
+                    lines.push(Line::from(Span::styled("enter lanjut/kirim · tab ganti field", st(t.muted))));
+                    if mainnet {
+                        lines.push(Line::from(Span::styled("⚠ MAINNET: DANA SUNGGUHAN", st(t.error))));
+                    }
+                }
+                put(f, Paragraph::new(lines), inner);
+            }
             Dialog::ConfirmReset { error } => {
                 let w = 68u16.min(area.width.saturating_sub(2));
                 let h = 9u16.min(area.height.saturating_sub(2));
@@ -2034,7 +2295,7 @@ impl App {
                     ("v", "vanity finder"),
                     ("c / y", "salin address / secret"),
                     ("s", "tampilkan secret"),
-                    ("o / t", "buka explorer / kirim"),
+                    ("o / t / T", "explorer / kirim / kirim NFT"),
                     ("r", "muat info wallet"),
                     ("l / d", "kunci vault / hapus"),
                     ("ctrl+n / ctrl+g", "jaringan / mode mnemonic"),
@@ -2412,7 +2673,7 @@ mod tests {
         a.prefix = "ab".into();
         term.draw(|f| a.render(f, f.area())).unwrap();
 
-        a.dialog = Dialog::Import { chain_i: 2, secret: "deadbeef".into(), name: "x".into(), field: 1, error: None };
+        a.dialog = Dialog::Import { chain_i: 2, secret: "deadbeef".into(), name: "x".into(), field: 1, watch: false, error: None };
         term.draw(|f| a.render(f, f.area())).unwrap();
         a.dialog = Dialog::Help;
         term.draw(|f| a.render(f, f.area())).unwrap();
@@ -2423,6 +2684,8 @@ mod tests {
         a.dialog = Dialog::Send { idx: 0, to: "bc1qxyz".into(), amount: "0.001".into(), fee: "2".into(), field: 1, confirm: false, error: Some("x".into()), result: None };
         term.draw(|f| a.render(f, f.area())).unwrap();
         a.dialog = Dialog::Send { idx: 0, to: "bc1qxyz".into(), amount: "0.001".into(), fee: "2".into(), field: 3, confirm: false, error: None, result: Some("deadbeef".into()) };
+        term.draw(|f| a.render(f, f.area())).unwrap();
+        a.dialog = Dialog::SendNft { idx: 0, contract: "0xabc".into(), token_id: "1".into(), to: "0xdef".into(), gas: "1".into(), field: 2, confirm: true, error: None, result: None };
         term.draw(|f| a.render(f, f.area())).unwrap();
 
         let mut small = Terminal::new(TestBackend::new(30, 10)).unwrap();
@@ -2440,7 +2703,7 @@ mod tests {
                 a.mode = mode;
                 tiny.draw(|f| a.render(f, f.area())).unwrap();
             }
-            a.dialog = Dialog::Import { chain_i: 2, secret: "abc".into(), name: "x".into(), field: 1, error: None };
+            a.dialog = Dialog::Import { chain_i: 2, secret: "abc".into(), name: "x".into(), field: 1, watch: false, error: None };
             tiny.draw(|f| a.render(f, f.area())).unwrap();
             a.dialog = Dialog::None;
         }

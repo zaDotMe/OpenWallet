@@ -91,7 +91,9 @@ BTC · ETH Sepolia · SOL Devnet · Gram/TON · TRX Nile · LTC · DOGE
 | `s` | tampil/sembunyi secret |
 | `c` / `y` | copy address / secret |
 | `o` | buka explorer / NFT di browser |
-| `t` | kirim (testnet) |
+| `t` | kirim (testnet/mainnet dengan guard) |
+| `T` | kirim NFT ERC-721 (EVM) |
+| `F3` | mode watch-only di dialog import |
 | `r` | muat ulang info wallet |
 | `l` | kunci vault |
 | `d` | hapus wallet (`y` = ya) |
@@ -108,9 +110,9 @@ BTC · ETH Sepolia · SOL Devnet · Gram/TON · TRX Nile · LTC · DOGE
 <details>
 <summary><b>Keamanan & penyimpanan</b></summary>
 
-- Vault: `~/.ocw/vault.json` (Argon2id + XChaCha20-Poly1305, AAD mengikat metadata entry).
+- Vault: `~/.ocw/vault.json` (Argon2id 64 MiB/t=3/p=1 + XChaCha20-Poly1305; parameter KDF disimpan di header; AAD mengikat metadata entry).
 - Backup otomatis: `vault.json.bak` (ciphertext versi sebelumnya).
-- Secret di clipboard dibersihkan otomatis setelah 30 detik (best effort).
+- Secret di clipboard dibersihkan otomatis setelah 30 detik (best effort) dan saat lock/keluar.
 - Auto-lock setelah 5 menit tanpa aktivitas.
 - Lupa password: `F2` memindahkan vault lama ke `vault.json.old-<waktu>` lalu membuat vault baru; vault lama tetap tidak bisa dibuka tanpa password-nya.
 - Kunci yang pernah muncul di chat/log harus dianggap bocor.
@@ -124,7 +126,7 @@ BTC · ETH Sepolia · SOL Devnet · Gram/TON · TRX Nile · LTC · DOGE
 cargo test
 ```
 
-45 tes jalan (+9 live/print yang di-ignore): vektor resmi BIP84/BIP86/BIP350, BIP39/BIP44/BIP32/SLIP-0010,
+46 tes jalan (+9 live/print yang di-ignore): vektor resmi BIP84/BIP86/BIP350, BIP39/BIP44/BIP32/SLIP-0010,
 EIP-55, WIF, TRON, Ed25519 RFC 8032, TON W5/v4r2/mnemonic (`@ton/core`, `@ton/crypto`, `@ton/ton`),
 BOC parser, enkripsi vault, render TUI 1x1, 5x3, 10x5, 20x6, 30x10, 100x32, mouse, dan vanity BTC/SOL.
 

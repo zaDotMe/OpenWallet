@@ -12,6 +12,7 @@ mod vault;
 use crossterm::cursor;
 use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::execute;
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
@@ -21,7 +22,7 @@ use std::time::Duration;
 fn main() -> io::Result<()> {
     let mut stdout = io::stdout();
     enable_raw_mode()?;
-    if let Err(e) = execute!(stdout, EnterAlternateScreen, event::EnableMouseCapture) {
+    if let Err(e) = execute!(stdout, EnterAlternateScreen, event::EnableMouseCapture, EnableBracketedPaste) {
         let _ = disable_raw_mode();
         return Err(e);
     }
@@ -30,7 +31,7 @@ fn main() -> io::Result<()> {
         Ok(t) => t,
         Err(e) => {
             let _ = disable_raw_mode();
-            let _ = execute!(io::stdout(), LeaveAlternateScreen, event::DisableMouseCapture, cursor::Show);
+            let _ = execute!(io::stdout(), LeaveAlternateScreen, event::DisableMouseCapture, DisableBracketedPaste, cursor::Show);
             return Err(e);
         }
     };
@@ -39,7 +40,7 @@ fn main() -> io::Result<()> {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen, event::DisableMouseCapture, cursor::Show);
+        let _ = execute!(io::stdout(), LeaveAlternateScreen, event::DisableMouseCapture, DisableBracketedPaste, cursor::Show);
         default_hook(info);
     }));
 
@@ -47,7 +48,7 @@ fn main() -> io::Result<()> {
     let result = run(&mut terminal, &mut app);
 
     let _ = disable_raw_mode();
-    let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen, event::DisableMouseCapture, cursor::Show);
+    let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen, event::DisableMouseCapture, DisableBracketedPaste, cursor::Show);
     let _ = terminal.show_cursor();
     result
 }
@@ -60,6 +61,7 @@ fn run<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut app::
             match event::read()? {
                 Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => app.on_key(key),
                 Event::Mouse(m) => app.on_mouse(m),
+                Event::Paste(text) => app.on_paste(&text),
                 _ => {}
             }
         }

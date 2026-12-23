@@ -6,10 +6,26 @@ use std::path::PathBuf;
 
 const AAD_V1: &[u8] = b"ocw-vault-v1";
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KdfParams {
+    m: u32,
+    t: u32,
+    p: u32,
+}
+
+impl Default for KdfParams {
+    fn default() -> Self {
+        // OWASP: Argon2id 64 MiB, 3 iterasi, 1 lane
+        KdfParams { m: 64 * 1024, t: 3, p: 1 }
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct VaultFile {
     version: u32,
     salt: String,
+    #[serde(default)]
+    kdf: KdfParams,
     entries: Vec<EntryFile>,
 }
 
@@ -88,9 +104,9 @@ fn random_salt() -> [u8; 16] {
     s
 }
 
-fn derive_key(pass: &str, salt: &[u8; 16]) -> Result<[u8; 32], String> {
+fn derive_key(pass: &str, salt: &[u8; 16], kdf: &KdfParams) -> Result<[u8; 32], String> {
     use argon2::{Algorithm, Argon2, Params, Version};
-    let params = Params::new(64 * 1024, 3, 1, Some(32)).map_err(|e| e.to_string())?;
+    let params = Params::new(kdf.m, kdf.t, kdf.p, Some(32)).map_err(|e| e.to_string())?;
     let a = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut key = [0u8; 32];
     a.hash_password_into(pass.as_bytes(), salt, &mut key)
@@ -131,13 +147,13 @@ fn entry_aad(salt_hex: &str, idx: usize, name: &str, chain: &str, address: &str)
 
 #[allow(dead_code)]
 pub fn encrypt(pass: &str, salt: &[u8; 16], plain: &str) -> Option<(String, String)> {
-    let key = derive_key(pass, salt).ok()?;
+    let key = derive_key(pass, salt, &KdfParams::default()).ok()?;
     encrypt_with(&key, AAD_V1, plain)
 }
 
 #[allow(dead_code)]
 pub fn decrypt(pass: &str, salt: &[u8; 16], nonce_hex: &str, sealed_hex: &str) -> Option<String> {
-    let key = derive_key(pass, salt).ok()?;
+    let key = derive_key(pass, salt, &KdfParams::default()).ok()?;
     decrypt_with(&key, AAD_V1, nonce_hex, sealed_hex)
 }
 
@@ -153,7 +169,7 @@ pub fn save_at(path: &std::path::Path, vault: &Vault, pass: &str) -> Result<(), 
     if let Some(vf) = read_file_at(path)? {
         if let Some(first) = vf.entries.first() {
             let old_salt = parse_salt(&vf.salt)?;
-            let old_key = derive_key(pass, &old_salt)?;
+            let old_key = zeroize::Zeroizing::new(derive_key(pass, &old_salt, &vf.kdf)?);
             let aad = if vf.version == 1 {
                 AAD_V1.to_vec()
             } else {
@@ -166,8 +182,11 @@ pub fn save_at(path: &std::path::Path, vault: &Vault, pass: &str) -> Result<(), 
     }
     let salt = existing_salt_at(path)?.unwrap_or_else(random_salt);
     let salt_hex = crypto::to_hex(&salt);
-    let key = derive_key(pass, &salt)?;
-    let mut vf = VaultFile { version: 2, salt: salt_hex.clone(), entries: Vec::new() };
+    let kdf = read_file_at(path)?
+        .map(|vf| vf.kdf)
+        .unwrap_or_default();
+    let key = zeroize::Zeroizing::new(derive_key(pass, &salt, &kdf)?);
+    let mut vf = VaultFile { version: 2, salt: salt_hex.clone(), kdf, entries: Vec::new() };
     for (i, e) in vault.entries.iter().enumerate() {
         let secret = e.secret.clone().unwrap_or_default();
         let chain = crate::models::chain_spec(e.chain).key;
@@ -251,7 +270,7 @@ fn load_file_at(path: &std::path::Path, pass: &str) -> Result<Vault, String> {
         return Err(format!("vault versi {} belum didukung", vf.version));
     }
     let salt = parse_salt(&vf.salt)?;
-    let key = derive_key(pass, &salt)?;
+    let key = zeroize::Zeroizing::new(derive_key(pass, &salt, &vf.kdf)?);
     let salt_hex = crypto::to_hex(&salt);
     let mut vault = Vault::default();
     for (i, ef) in vf.entries.iter().enumerate() {

@@ -498,6 +498,7 @@ pub fn build_eth_tx(
     gas_limit: u64,
     value_wei: u128,
     chain_id: u64,
+    data: &[u8],
 ) -> Result<String, String> {
     let to_clean = to_hex_addr.trim().trim_start_matches("0x").trim_start_matches("0X");
     let to_bytes = crypto::from_hex(to_clean).ok_or("address ETH tujuan tidak valid")?;
@@ -510,7 +511,7 @@ pub fn build_eth_tx(
         rlp_u128(gas_limit as u128),
         rlp_bytes(&to_bytes),
         rlp_u128(value_wei),
-        rlp_bytes(&[]),
+        rlp_bytes(data),
         rlp_u128(chain_id as u128),
         rlp_u128(0),
         rlp_u128(0),
@@ -530,12 +531,61 @@ pub fn build_eth_tx(
         rlp_u128(gas_limit as u128),
         rlp_bytes(&to_bytes),
         rlp_u128(value_wei),
-        rlp_bytes(&[]),
+        rlp_bytes(data),
         rlp_u128(v),
         rlp_bytes(r),
         rlp_bytes(s),
     ]);
     Ok(format!("0x{}", crypto::to_hex(&signed)))
+}
+
+/// Data ERC-721 `safeTransferFrom(address,address,uint256)`.
+pub fn erc721_transfer_data(from: &str, to: &str, token_id: u128) -> Result<Vec<u8>, String> {
+    let pad = |a: &str| -> Result<[u8; 32], String> {
+        let clean = a.trim().trim_start_matches("0x").trim_start_matches("0X");
+        let b = crypto::from_hex(clean).ok_or("address tidak valid")?;
+        if b.len() != 20 {
+            return Err("address harus 20 byte".into());
+        }
+        let mut out = [0u8; 32];
+        out[12..].copy_from_slice(&b);
+        Ok(out)
+    };
+    let mut d = vec![0x42, 0x84, 0x2e, 0x0e];
+    d.extend(pad(from)?);
+    d.extend(pad(to)?);
+    let mut id = [0u8; 32];
+    id[16..].copy_from_slice(&token_id.to_be_bytes());
+    d.extend(id);
+    Ok(d)
+}
+
+pub fn send_eth_nft(
+    k: &[u8; 32],
+    from: &str,
+    contract: &str,
+    to: &str,
+    token_id: u128,
+    gas_gwei: u128,
+    net: Network,
+) -> Result<String, String> {
+    if !crypto::eth_address_valid(contract) || !crypto::eth_address_valid(to) {
+        return Err("address kontrak/tujuan tidak valid".into());
+    }
+    let nonce = parse_hex_u128(&eth_rpc(net, "eth_getTransactionCount", serde_json::json!([from, "pending"]))?)? as u64;
+    let gas_price = if gas_gwei == 0 {
+        parse_hex_u128(&eth_rpc(net, "eth_gasPrice", serde_json::json!([]))?)?
+    } else {
+        gas_gwei
+    };
+    if gas_price > 500_000_000_000 {
+        return Err("gas price terlalu tinggi (maks 500 gwei)".into());
+    }
+    let data = erc721_transfer_data(from, to, token_id)?;
+    let chain_id = if net.testnet() { SEPOLIA_CHAIN_ID } else { MAINNET_CHAIN_ID };
+    let raw = build_eth_tx(k, contract, nonce, gas_price, 100_000, 0, chain_id, &data)?;
+    let res = eth_rpc(net, "eth_sendRawTransaction", serde_json::json!([raw]))?;
+    res.as_str().map(|s| s.to_string()).ok_or_else(|| "txhash kosong".into())
 }
 
 fn eth_rpc(net: Network, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
@@ -567,7 +617,7 @@ fn send_eth(k: &[u8; 32], from: &str, to: &str, value_wei: u128, gas_gwei: u128,
         return Err("gas price terlalu tinggi (maks 500 gwei)".into());
     }
     let chain_id = if net.testnet() { SEPOLIA_CHAIN_ID } else { MAINNET_CHAIN_ID };
-    let raw = build_eth_tx(k, to, nonce, gas_price, 21_000, value_wei, chain_id)?;
+    let raw = build_eth_tx(k, to, nonce, gas_price, 21_000, value_wei, chain_id, &[])?;
     let res = eth_rpc(net, "eth_sendRawTransaction", serde_json::json!([raw]))?;
     res.as_str().map(|s| s.to_string()).ok_or_else(|| "txhash kosong".into())
 }
@@ -1384,9 +1434,24 @@ mod tests {
 
     #[test]
     fn eth_sepolia_builds_and_signs() {
-        let raw = build_eth_tx(&k1(), "0x000000000000000000000000000000000000dead", 0, 1_000_000_000, 21_000, 1000, SEPOLIA_CHAIN_ID).unwrap();
+        let raw = build_eth_tx(&k1(), "0x000000000000000000000000000000000000dead", 0, 1_000_000_000, 21_000, 1000, SEPOLIA_CHAIN_ID, &[]).unwrap();
         // identik dengan ethers.js
         assert_eq!(raw, "0xf86980843b9aca0082520894000000000000000000000000000000000000dead8203e8808401546d72a0602b6370e657265e11f20f3714ac29c99b1427dd90191d5dd2deff1b038ea41aa037884e8e9bc3b60e19316f3f850f73f5f5aaef4dfb7c9141e6268970dbc6d1a6");
+    }
+
+    #[test]
+    fn erc721_data() {
+        let d = erc721_transfer_data(
+            "0x0000000000000000000000000000000000000001",
+            "0x0000000000000000000000000000000000000002",
+            5,
+        )
+        .unwrap();
+        assert_eq!(d.len(), 100);
+        assert_eq!(&d[..4], &[0x42, 0x84, 0x2e, 0x0e]);
+        assert_eq!(d[35], 1);
+        assert_eq!(d[67], 2);
+        assert_eq!(u128::from_be_bytes(d[84..100].try_into().unwrap()), 5);
     }
 
     #[test]
