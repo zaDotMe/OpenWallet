@@ -25,7 +25,7 @@ pengiriman transaksi testnet (dan mainnet dengan guardrail) lewat API publik.
 | | |
 |---|---|
 | 🔐 **Vault lokal** | Argon2id 64 MiB + XChaCha20-Poly1305, tulis atomik + backup |
-| ⛓️ **11 chain** | BTC (3 format), EVM, SOL, Gram/TON (W5 & v4r2), TRX, LTC (2), DOGE |
+| ⛓️ **13 chain** | BTC (3 format), EVM, SOL, Gram/TON (W5 & v4r2), TRX, LTC (2), DOGE, Cosmos, XRP, BCH, Kaspa |
 | 📥 **Import fleksibel** | WIF, private key hex, seed, mnemonic BIP39, mnemonic TON 24 kata |
 | 🔤 **Mnemonic per kata** | `F4`: satu field per kata bernomor, spasi pindah, backspace mundur, `F2` 12/24 |
 | ✨ **Vanity finder** | Multithread, batch point-addition, mode raw / mnemonic |
