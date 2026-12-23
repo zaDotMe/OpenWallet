@@ -18,7 +18,7 @@ Tanpa akun · tanpa cloud · tanpa browser
 
 OpenWallet adalah wallet manager berbasis TUI yang dibangun dengan Rust + ratatui. Satu vault
 terenkripsi untuk 11 chain, vanity address finder multithread, info wallet on-chain, dan
-pengiriman transaksi **khusus testnet** lewat API publik.
+pengiriman transaksi testnet (dan mainnet dengan guardrail) lewat API publik.
 
 ## ✨ Fitur
 
@@ -27,11 +27,14 @@ pengiriman transaksi **khusus testnet** lewat API publik.
 | 🔐 **Vault lokal** | Argon2id 64 MiB + XChaCha20-Poly1305, tulis atomik + backup |
 | ⛓️ **11 chain** | BTC (3 format), EVM, SOL, Gram/TON (W5 & v4r2), TRX, LTC (2), DOGE |
 | 📥 **Import fleksibel** | WIF, private key hex, seed, mnemonic BIP39, mnemonic TON 24 kata |
+| 🔤 **Mnemonic per kata** | `F4`: satu field per kata bernomor, spasi pindah, backspace mundur, `F2` 12/24 |
 | ✨ **Vanity finder** | Multithread, batch point-addition, mode raw / mnemonic |
 | 📊 **Info wallet** | Saldo, NFT, domain, dan riwayat transaksi dari API publik |
-| 📡 **Kirim (testnet)** | Konfirmasi ganda, guard mainnet |
+| 📡 **Kirim** | Testnet semua chain; mainnet BTC/EVM/TON/TRX/LTC/DOGE dengan konfirmasi `y` |
+| ⚙️ **Settings** | `,` - bahasa, tema, jaringan, threads, endpoint |
 | 🖱️ **Mouse penuh** | Klik menu, wallet, chain, field, scroll daftar |
 | 🎨 **Tema** | Gelap/terang seketika dengan `Ctrl+T` |
+| 🌐 **i18n** | English (default) & Indonesia; terjemahan komunitas di `locales/` |
 
 ## 🚀 Mulai cepat (Windows)
 
