@@ -446,7 +446,7 @@ pub fn wif(prefix: u8, k: &[u8; 32]) -> String {
 }
 
 pub fn eip55(addr_hex: &str) -> String {
-    let lower = addr_hex.trim_start_matches("0x").to_ascii_lowercase();
+    let lower = addr_hex.trim_start_matches("0x").trim_start_matches("0X").to_ascii_lowercase();
     if lower.len() != 40 || !lower.chars().all(|c| c.is_ascii_hexdigit()) {
         return addr_hex.to_string();
     }
@@ -461,6 +461,19 @@ pub fn eip55(addr_hex: &str) -> String {
         }
     }
     s
+}
+
+/// Validasi address EVM: 40 hex, dan jika mixed-case harus cocok checksum EIP-55.
+pub fn eth_address_valid(s: &str) -> bool {
+    let h = s.trim().trim_start_matches("0x").trim_start_matches("0X");
+    if h.len() != 40 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return false;
+    }
+    let has_alpha = h.chars().any(|c| c.is_ascii_alphabetic());
+    if !has_alpha || h == h.to_ascii_lowercase() || h == h.to_ascii_uppercase() {
+        return true;
+    }
+    eip55(h)[2..] == *h
 }
 
 pub fn eth_addr(x: &[u8; 32], y: &[u8; 32]) -> String {

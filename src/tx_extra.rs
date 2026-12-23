@@ -143,23 +143,21 @@ pub fn send_testnet(
     fee_str: &str,
     net: Network,
 ) -> Result<String, String> {
-    if !net.testnet() {
-        return Err("transaksi hanya diizinkan di testnet (tekan Ctrl+N)".into());
-    }
+    validate_destination(chain, to, net)?;
     match chain {
         Chain::BtcB32 => {
             let sats = tx::btc_to_sats(amount_str)?;
-            let fr = fee_str.trim().parse::<u64>().unwrap_or(0);
+            let fr = fee_u64(fee_str, 1, 200, "sat/vB")?;
             tx::send(k, from, to, sats, fr, net)
         }
         Chain::BtcLegacy => {
             let sats = tx::btc_to_sats(amount_str)?;
-            let fr = fee_str.trim().parse::<u64>().unwrap_or(2).max(1);
+            let fr = fee_u64(fee_str, 1, 200, "sat/vB")?;
             send_btc_legacy(k, from, to, sats, fr, net)
         }
         Chain::BtcTaproot => {
             let sats = tx::btc_to_sats(amount_str)?;
-            let fr = fee_str.trim().parse::<u64>().unwrap_or(2).max(1);
+            let fr = fee_u64(fee_str, 1, 200, "sat/vB")?;
             send_btc_taproot(k, from, to, sats, fr, net)
         }
         Chain::Eth => {
@@ -167,42 +165,106 @@ pub fn send_testnet(
             let gas_gwei = if fee_str.trim().is_empty() || fee_str.trim() == "0" {
                 0
             } else {
-                parse_units(fee_str, 9)?
+                let g = parse_units(fee_str, 9)?;
+                if g > 500_000_000_000 {
+                    return Err("gas price terlalu tinggi (maks 500 gwei)".into());
+                }
+                g
             };
-            send_eth_sepolia(k, from, to, wei, gas_gwei)
+            send_eth(k, from, to, wei, gas_gwei, net)
         }
         Chain::Sol => {
             let lamports = parse_units(amount_str, 9)?;
             if lamports > u64::MAX as u128 {
                 return Err("jumlah terlalu besar".into());
             }
-            send_sol_devnet(k, to, lamports as u64)
+            send_sol(k, to, lamports as u64, net)
         }
         Chain::Trx => {
             let sun = parse_units(amount_str, 6)?;
             if sun > u64::MAX as u128 {
                 return Err("jumlah terlalu besar".into());
             }
-            send_trx_nile(k, from, to, sun as u64)
+            send_trx(k, from, to, sun as u64, net)
         }
         Chain::LtcB32 | Chain::LtcLegacy => {
             let lits = tx::btc_to_sats(amount_str)?;
-            let fr = fee_str.trim().parse::<u64>().unwrap_or(2).max(1);
-            send_ltc_testnet(chain, k, from, to, lits, fr)
+            let fr = fee_u64(fee_str, 1, 200, "lit/vB")?;
+            send_ltc(chain, k, from, to, lits, fr, net)
         }
         Chain::Doge => {
             let koinu = tx::btc_to_sats(amount_str)?;
             let fee = tx::btc_to_sats(if fee_str.trim().is_empty() { "1" } else { fee_str })?;
-            send_doge_testnet(k, from, to, koinu, fee)
+            send_doge(k, from, to, koinu, fee, net)
         }
         Chain::Ton | Chain::TonV4 => {
             let nano = parse_units(amount_str, 9)?;
             if nano > u64::MAX as u128 {
                 return Err("jumlah terlalu besar".into());
             }
-            send_ton_testnet(chain, k, from, to, nano as u64)
+            send_ton(chain, k, from, to, nano as u64, net)
         }
     }
+}
+
+/// Validasi address tujuan (checksum & jaringan) sebelum transaksi.
+pub fn validate_destination(chain: Chain, addr: &str, net: Network) -> Result<(), String> {
+    let a = addr.trim();
+    if a.is_empty() {
+        return Err("address tujuan kosong".into());
+    }
+    match chain {
+        Chain::BtcB32 | Chain::BtcLegacy | Chain::BtcTaproot => {
+            if crate::tx::address_to_script(a).is_none() {
+                return Err("address BTC tidak valid".into());
+            }
+            let n = crate::tx::effective_network(a, net);
+            if n != net {
+                return Err(format!("address BTC ini {}, mode {}", n.label(), net.label()));
+            }
+        }
+        Chain::Eth => {
+            if !crypto::eth_address_valid(a) {
+                return Err("address ETH tidak valid (hex 20 byte / checksum EIP-55 salah)".into());
+            }
+        }
+        Chain::Sol => {
+            let d = bs58::decode(a).into_vec().map_err(|_| "address SOL harus base58")?;
+            if d.len() != 32 {
+                return Err("address SOL harus 32 byte".into());
+            }
+        }
+        Chain::Ton | Chain::TonV4 => {
+            let (_, _, _, testnet) = ton_parse_friendly(a)?;
+            if testnet != net.testnet() {
+                return Err(format!(
+                    "address TON ini {}, mode {}",
+                    if testnet { "testnet" } else { "mainnet" },
+                    net.label()
+                ));
+            }
+        }
+        Chain::Trx => {
+            let d = crypto::b58check_decode(a).ok_or("address TRON tidak valid")?;
+            if d.len() != 21 || d[0] != 0x41 {
+                return Err("address TRON tidak valid".into());
+            }
+        }
+        Chain::LtcB32 | Chain::LtcLegacy | Chain::Doge => {
+            if crypto::b58check_decode(a).is_none() && crypto::bech32_decode(a).is_none() {
+                return Err("address LTC/DOGE tidak valid".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn fee_u64(s: &str, min: u64, max: u64, unit: &str) -> Result<u64, String> {
+    let v: u64 = s.trim().parse().map_err(|_| format!("fee harus angka ({})", unit))?;
+    if v < min || v > max {
+        return Err(format!("fee {} di luar batas {}-{} {}", v, min, max, unit));
+    }
+    Ok(v)
 }
 
 // =====================================================================
@@ -372,7 +434,9 @@ fn send_btc_taproot(k: &[u8; 32], from: &str, to: &str, sats: u64, fee_rate: u64
 //  ETH / EVM (SEPOLIA, EIP-155)
 // =====================================================================
 const SEPOLIA_RPC: &str = "https://ethereum-sepolia-rpc.publicnode.com";
+const MAINNET_RPC: &str = "https://ethereum-rpc.publicnode.com";
 const SEPOLIA_CHAIN_ID: u64 = 11_155_111;
+const MAINNET_CHAIN_ID: u64 = 1;
 
 fn rlp_bytes(b: &[u8]) -> Vec<u8> {
     if b.len() == 1 && b[0] < 0x80 {
@@ -470,9 +534,10 @@ pub fn build_eth_tx(
     Ok(format!("0x{}", crypto::to_hex(&signed)))
 }
 
-fn eth_rpc(method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+fn eth_rpc(net: Network, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+    let url = if net.testnet() { SEPOLIA_RPC } else { MAINNET_RPC };
     let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-    let resp = http_post_json(SEPOLIA_RPC, &body)?;
+    let resp = http_post_json(url, &body)?;
     if let Some(err) = resp.get("error") {
         return Err(format!("RPC ETH error: {}", err));
     }
@@ -487,15 +552,16 @@ fn parse_hex_u128(v: &serde_json::Value) -> Result<u128, String> {
     u128::from_str_radix(s, 16).map_err(|_| "gagal parse hex".into())
 }
 
-fn send_eth_sepolia(k: &[u8; 32], from: &str, to: &str, value_wei: u128, gas_gwei: u128) -> Result<String, String> {
-    let nonce = parse_hex_u128(&eth_rpc("eth_getTransactionCount", serde_json::json!([from, "pending"]))?)? as u64;
+fn send_eth(k: &[u8; 32], from: &str, to: &str, value_wei: u128, gas_gwei: u128, net: Network) -> Result<String, String> {
+    let nonce = parse_hex_u128(&eth_rpc(net, "eth_getTransactionCount", serde_json::json!([from, "pending"]))?)? as u64;
     let gas_price = if gas_gwei == 0 {
-        parse_hex_u128(&eth_rpc("eth_gasPrice", serde_json::json!([]))?)?
+        parse_hex_u128(&eth_rpc(net, "eth_gasPrice", serde_json::json!([]))?)?
     } else {
         gas_gwei
     };
-    let raw = build_eth_tx(k, to, nonce, gas_price, 21_000, value_wei, SEPOLIA_CHAIN_ID)?;
-    let res = eth_rpc("eth_sendRawTransaction", serde_json::json!([raw]))?;
+    let chain_id = if net.testnet() { SEPOLIA_CHAIN_ID } else { MAINNET_CHAIN_ID };
+    let raw = build_eth_tx(k, to, nonce, gas_price, 21_000, value_wei, chain_id)?;
+    let res = eth_rpc(net, "eth_sendRawTransaction", serde_json::json!([raw]))?;
     res.as_str().map(|s| s.to_string()).ok_or_else(|| "txhash kosong".into())
 }
 
@@ -503,6 +569,7 @@ fn send_eth_sepolia(k: &[u8; 32], from: &str, to: &str, value_wei: u128, gas_gwe
 //  SOL (DEVNET)
 // =====================================================================
 const SOL_DEVNET_RPC: &str = "https://api.devnet.solana.com";
+const SOL_MAINNET_RPC: &str = "https://api.mainnet-beta.solana.com";
 
 fn compact_u16(mut v: usize, out: &mut Vec<u8>) {
     loop {
@@ -557,22 +624,23 @@ pub fn build_sol_transfer(seed: &[u8; 32], to_b58: &str, lamports: u64, blockhas
     Ok(base64::engine::general_purpose::STANDARD.encode(wire))
 }
 
-fn sol_rpc(method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+fn sol_rpc(net: Network, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+    let url = if net.testnet() { SOL_DEVNET_RPC } else { SOL_MAINNET_RPC };
     let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-    let resp = http_post_json(SOL_DEVNET_RPC, &body)?;
+    let resp = http_post_json(url, &body)?;
     if let Some(err) = resp.get("error") {
         return Err(format!("RPC SOL error: {}", err));
     }
     resp.get("result").cloned().ok_or_else(|| "RPC SOL tanpa result".into())
 }
 
-fn send_sol_devnet(seed: &[u8; 32], to: &str, lamports: u64) -> Result<String, String> {
-    let bh = sol_rpc("getLatestBlockhash", serde_json::json!([{"commitment": "finalized"}]))?;
+fn send_sol(seed: &[u8; 32], to: &str, lamports: u64, net: Network) -> Result<String, String> {
+    let bh = sol_rpc(net, "getLatestBlockhash", serde_json::json!([{"commitment": "finalized"}]))?;
     let blockhash = bh["value"]["blockhash"]
         .as_str()
         .ok_or("blockhash tidak ditemukan")?;
     let tx_b64 = build_sol_transfer(seed, to, lamports, blockhash)?;
-    let res = sol_rpc("sendTransaction", serde_json::json!([tx_b64, {"encoding": "base64"}]))?;
+    let res = sol_rpc(net, "sendTransaction", serde_json::json!([tx_b64, {"encoding": "base64"}]))?;
     res.as_str().map(|s| s.to_string()).ok_or_else(|| "signature kosong".into())
 }
 
@@ -580,6 +648,7 @@ fn send_sol_devnet(seed: &[u8; 32], to: &str, lamports: u64) -> Result<String, S
 //  TRX (NILE TESTNET) — unsigned tx dari API publik, sign lokal!
 // =====================================================================
 const TRON_NILE: &str = "https://nile.trongrid.io";
+const TRON_MAINNET: &str = "https://api.trongrid.io";
 
 pub fn sign_tron_txid(k: &[u8; 32], txid_hex: &str) -> Result<String, String> {
     let txid = crypto::from_hex(txid_hex.trim()).ok_or("txID tidak valid")?;
@@ -599,14 +668,15 @@ pub fn sign_tron_txid(k: &[u8; 32], txid_hex: &str) -> Result<String, String> {
     Ok(crypto::to_hex(&out))
 }
 
-fn send_trx_nile(k: &[u8; 32], from: &str, to: &str, sun: u64) -> Result<String, String> {
+fn send_trx(k: &[u8; 32], from: &str, to: &str, sun: u64, net: Network) -> Result<String, String> {
+    let base = if net.testnet() { TRON_NILE } else { TRON_MAINNET };
     let req = serde_json::json!({
         "owner_address": from,
         "to_address": to,
         "amount": sun,
         "visible": true,
     });
-    let mut unsigned = http_post_json(&format!("{}/wallet/createtransaction", TRON_NILE), &req)?;
+    let mut unsigned = http_post_json(&format!("{}/wallet/createtransaction", base), &req)?;
     if let Some(err) = unsigned.get("Error") {
         return Err(format!("Tron create gagal: {}", err));
     }
@@ -616,7 +686,7 @@ fn send_trx_nile(k: &[u8; 32], from: &str, to: &str, sun: u64) -> Result<String,
         .to_string();
     let sig_hex = sign_tron_txid(k, &txid)?;
     unsigned["signature"] = serde_json::json!([sig_hex]);
-    let res = http_post_json(&format!("{}/wallet/broadcasttransaction", TRON_NILE), &unsigned)?;
+    let res = http_post_json(&format!("{}/wallet/broadcasttransaction", base), &unsigned)?;
     if res["result"].as_bool().unwrap_or(false) {
         Ok(res["txid"].as_str().unwrap_or(&txid).to_string())
     } else {
@@ -721,17 +791,18 @@ fn fetch_sochain_utxos(net_code: &str, addr: &str) -> Result<Vec<Utxo>, String> 
     Ok(out)
 }
 
-fn send_ltc_testnet(chain: Chain, k: &[u8; 32], from: &str, to: &str, lits: u64, fee_rate: u64) -> Result<String, String> {
+fn send_ltc(chain: Chain, k: &[u8; 32], from: &str, to: &str, lits: u64, fee_rate: u64, net: Network) -> Result<String, String> {
+    let netcode = if net.testnet() { "LTCTEST" } else { "LTC" };
     let from_s = alt_script(chain, from)?;
     let to_s = alt_script(chain, to)?;
-    let utxos = fetch_sochain_utxos("LTCTEST", from)?;
+    let utxos = fetch_sochain_utxos(netcode, from)?;
     let raw = if chain == Chain::LtcB32 {
         build_p2wpkh_alt_tx(k, &from_s, &to_s, lits, fee_rate, &utxos)?
     } else {
         build_p2pkh_tx(k, &from_s, &to_s, lits, fee_rate, &utxos, 546)?
     };
     let resp = http_post_json(
-        "https://chain.so/api/v3/broadcast_transaction/LTCTEST",
+        &format!("https://chain.so/api/v3/broadcast_transaction/{}", netcode),
         &serde_json::json!({ "tx_hex": raw }),
     )?;
     resp["data"]["tx_hash"]
@@ -741,10 +812,11 @@ fn send_ltc_testnet(chain: Chain, k: &[u8; 32], from: &str, to: &str, lits: u64,
         .ok_or_else(|| format!("LTC broadcast ditolak: {}", resp))
 }
 
-fn send_doge_testnet(k: &[u8; 32], from: &str, to: &str, koinu: u64, fee_koinu: u64) -> Result<String, String> {
+fn send_doge(k: &[u8; 32], from: &str, to: &str, koinu: u64, fee_koinu: u64, net: Network) -> Result<String, String> {
+    let npath = if net.testnet() { "testnet" } else { "mainnet" };
     let from_s = alt_script(Chain::Doge, from)?;
     let to_s = alt_script(Chain::Doge, to)?;
-    let txt = http_get(&format!("https://api.bitcore.io/api/DOGE/testnet/address/{}/?unspent=true", from))?;
+    let txt = http_get(&format!("https://api.bitcore.io/api/DOGE/{}/address/{}/?unspent=true", npath, from))?;
     let arr: Vec<serde_json::Value> = serde_json::from_str(&txt).map_err(|e| format!("JSON DOGE gagal: {}", e))?;
     let mut utxos = Vec::new();
     for item in arr {
@@ -825,7 +897,7 @@ fn send_doge_testnet(k: &[u8; 32], from: &str, to: &str, koinu: u64, fee_koinu: 
     }
     let raw = serialize_hex(&tx);
     let resp = http_post_json(
-        "https://api.bitcore.io/api/DOGE/testnet/tx/send",
+        &format!("https://api.bitcore.io/api/DOGE/{}/tx/send", npath),
         &serde_json::json!({ "rawTx": raw }),
     )?;
     resp["txid"]
@@ -838,6 +910,7 @@ fn send_doge_testnet(k: &[u8; 32], from: &str, to: &str, koinu: u64, fee_koinu: 
 //  TON / GRAM TESTNET (V4R2 minimal cell + BoC)
 // =====================================================================
 const TON_TESTNET: &str = "https://testnet.toncenter.com/api/v2";
+const TON_MAINNET: &str = "https://toncenter.com/api/v2";
 
 #[derive(Clone)]
 struct Cell {
@@ -1026,7 +1099,8 @@ impl Cell {
     }
 }
 
-fn ton_parse_friendly(addr: &str) -> Result<(i8, [u8; 32], bool), String> {    let clean = addr.trim();
+fn ton_parse_friendly(addr: &str) -> Result<(i8, [u8; 32], bool, bool), String> {
+    let clean = addr.trim();
     if let Some((wc_s, hex_s)) = clean.split_once(':') {
         let wc: i8 = wc_s.parse().map_err(|_| "workchain TON tidak valid")?;
         let raw = crypto::from_hex(hex_s).ok_or("hash TON tidak valid")?;
@@ -1035,7 +1109,7 @@ fn ton_parse_friendly(addr: &str) -> Result<(i8, [u8; 32], bool), String> {    l
         }
         let mut h = [0u8; 32];
         h.copy_from_slice(&raw);
-        return Ok((wc, h, true));
+        return Ok((wc, h, true, false));
     }
     let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(clean.trim_end_matches('='))
@@ -1048,14 +1122,16 @@ fn ton_parse_friendly(addr: &str) -> Result<(i8, [u8; 32], bool), String> {    l
         return Err("checksum address TON salah".into());
     }
     let bounce = decoded[0] & 0x40 == 0;
+    let testnet = decoded[0] & 0x80 != 0;
     let wc = decoded[1] as i8;
     let mut h = [0u8; 32];
     h.copy_from_slice(&decoded[2..34]);
-    Ok((wc, h, bounce))
+    Ok((wc, h, bounce, testnet))
 }
 
-fn ton_get_seqno(addr: &str) -> Result<u32, String> {
-    let url = format!("{}/runGetMethod?address={}&method=seqno", TON_TESTNET, addr);
+fn ton_get_seqno(addr: &str, net: Network) -> Result<u32, String> {
+    let base = if net.testnet() { TON_TESTNET } else { TON_MAINNET };
+    let url = format!("{}/runGetMethod?address={}&method=seqno", base, addr);
     let txt = match http_get(&url) {
         Ok(t) => t,
         // kontrak belum aktif sering dijawab 404/500 oleh toncenter
@@ -1077,8 +1153,8 @@ fn ton_get_seqno(addr: &str) -> Result<u32, String> {
 }
 
 pub fn build_ton_v4_external(seed: &[u8; 32], from: &str, to: &str, nanotons: u64, seqno: u32, valid_until: u32) -> Result<String, String> {
-    let (_fwc, fhash, _) = ton_parse_friendly(from)?;
-    let (twc, thash, bounce) = ton_parse_friendly(to)?;
+    let (_fwc, fhash, _, _) = ton_parse_friendly(from)?;
+    let (twc, thash, bounce, _) = ton_parse_friendly(to)?;
     // internal message
     let mut imsg = Cell::new();
     imsg.uint(0, 1); // int_msg_info$0
@@ -1155,8 +1231,8 @@ pub fn build_ton_v5_external(
     seqno: u32,
     valid_until: u32,
 ) -> Result<String, String> {
-    let (_fwc, fhash, _) = ton_parse_friendly(from)?;
-    let (twc, thash, bounce) = ton_parse_friendly(to)?;
+    let (_fwc, fhash, _, _) = ton_parse_friendly(from)?;
+    let (twc, thash, bounce, _) = ton_parse_friendly(to)?;
     // internal message
     let mut imsg = Cell::new();
     imsg.uint(0, 1);
@@ -1234,8 +1310,8 @@ pub fn build_ton_v5_external(
     Ok(base64::engine::general_purpose::STANDARD.encode(ext.to_boc()))
 }
 
-fn send_ton_testnet(chain: Chain, seed: &[u8; 32], from: &str, to: &str, nanotons: u64) -> Result<String, String> {
-    let seqno = ton_get_seqno(from)?;
+fn send_ton(chain: Chain, seed: &[u8; 32], from: &str, to: &str, nanotons: u64, net: Network) -> Result<String, String> {
+    let seqno = ton_get_seqno(from, net)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as u32)
@@ -1244,8 +1320,9 @@ fn send_ton_testnet(chain: Chain, seed: &[u8; 32], from: &str, to: &str, nanoton
         Chain::Ton => build_ton_v5_external(seed, from, to, nanotons, seqno, now + 120)?,
         _ => build_ton_v4_external(seed, from, to, nanotons, seqno, now + 120)?,
     };
+    let base = if net.testnet() { TON_TESTNET } else { TON_MAINNET };
     let resp = http_post_json(
-        &format!("{}/sendBocReturnHash", TON_TESTNET),
+        &format!("{}/sendBocReturnHash", base),
         &serde_json::json!({ "boc": boc }),
     )?;
     if resp["ok"].as_bool() == Some(true) {
@@ -1330,7 +1407,7 @@ mod tests {
         let k = k1();
         let addr = crypto::sol_address(&k);
         println!("ADDR={}", addr);
-        match sol_rpc("requestAirdrop", serde_json::json!([addr, 1_000_000_000u64])) {
+        match sol_rpc(Network::Testnet, "requestAirdrop", serde_json::json!([addr, 1_000_000_000u64])) {
             Ok(v) => println!("airdrop: {}", v),
             Err(e) => {
                 println!("airdrop gagal: {}", e);
@@ -1339,7 +1416,7 @@ mod tests {
         }
         std::thread::sleep(Duration::from_secs(6));
         let to = crypto::sol_address(&[2u8; 32]);
-        match send_sol_devnet(&k, &to, 1_000) {
+        match send_sol(&k, &to, 1_000, Network::Testnet) {
             Ok(sig) => println!("SEND={}", sig),
             Err(e) => println!("send gagal: {}", e),
         }
@@ -1419,13 +1496,16 @@ mod tests {
         seed.copy_from_slice(&seed_b);
         let from = crypto::ton_address(&crypto::ed_pub(&seed), Network::Testnet);
         let to = crypto::ton_address_v4(&crypto::ed_pub(&seed), Network::Testnet);
-        let hash = send_ton_testnet(Chain::Ton, &seed, &from, &to, 1_000_000_000).unwrap();
+        let hash = send_ton(Chain::Ton, &seed, &from, &to, 1_000_000_000, Network::Testnet).unwrap();
         println!("TONHASH={} FROM={} TO={}", hash, from, to);
     }
 
     #[test]
-    fn mainnet_blocked() {
+    fn invalid_destination_rejected() {
+        // address tujuan tidak valid harus ditolak sebelum jaringan disentuh
         let e = send_testnet(Chain::Eth, &k1(), "0x0", "0x0", "0.01", "1", Network::Mainnet).unwrap_err();
-        assert!(e.contains("testnet"));
+        assert!(e.contains("address ETH"), "{}", e);
+        let e2 = send_testnet(Chain::BtcB32, &k1(), "bc1qinvalid", "bc1qinvalid", "0.001", "2", Network::Mainnet).unwrap_err();
+        assert!(e2.contains("address"), "{}", e2);
     }
 }

@@ -36,6 +36,7 @@ pub enum Dialog {
     Send { idx: usize, to: String, amount: String, fee: String, field: usize, confirm: bool, error: Option<String>, result: Option<String> },
     Help,
     ConfirmDelete { idx: usize },
+    ConfirmReset { error: Option<String> },
 }
 
 #[derive(Clone, Copy)]
@@ -69,6 +70,7 @@ pub struct App {
     pub show_secret: bool,
     pub quit: bool,
     pub quit_armed: Option<Instant>,
+    pub last_activity: Instant,
     pub last_found: Option<(String, String, PathBuf)>,
     pub found_saved: bool,
     pub info_cache: std::collections::HashMap<String, crate::chaininfo::WalletInfo>,
@@ -105,6 +107,7 @@ impl App {
             show_secret: false,
             quit: false,
             quit_armed: None,
+            last_activity: Instant::now(),
             last_found: None,
             found_saved: false,
             info_cache: std::collections::HashMap::new(),
@@ -125,6 +128,10 @@ impl App {
 
     pub fn on_tick(&mut self) {
         self.tick = self.tick.wrapping_add(1);
+        if !self.locked && self.last_activity.elapsed() > Duration::from_secs(300) {
+            self.lock_now();
+            self.toast("Auto-lock: vault dikunci karena tidak ada aktivitas", false);
+        }
         self.flush_hunter();
         if let Some((addr, rx)) = &self.info_rx {
             if let Ok(info) = rx.try_recv() {
@@ -171,6 +178,34 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    pub fn lock_now(&mut self) {
+        use zeroize::Zeroize;
+        if let Some(h) = self.hunter.as_mut() {
+            h.cancel();
+        }
+        if let Some((_, content)) = self.clip_clear.clone() {
+            if clipboard_text().as_deref() == Some(content.as_str()) {
+                copy("");
+            }
+        }
+        self.clip_clear = None;
+        for e in self.vault.entries.iter_mut() {
+            if let Some(s) = e.secret.as_mut() {
+                s.zeroize();
+            }
+        }
+        self.vault = Vault::default();
+        self.pass.zeroize();
+        self.show_secret = false;
+        self.last_found = None;
+        self.sel = 0;
+        self.locked = true;
+        self.mode = Mode::Home;
+        if !matches!(self.dialog, Dialog::Password { .. }) {
+            self.dialog = Dialog::None;
         }
     }
 
@@ -239,6 +274,7 @@ impl App {
     // ---------------- key handling ----------------
 
     pub fn on_key(&mut self, key: KeyEvent) {
+        self.last_activity = Instant::now();
         if key.code != KeyCode::Char('q') {
             self.quit_armed = None;
         }
@@ -285,6 +321,10 @@ impl App {
         match dlg {
             Dialog::Password { creating, input, confirm, field, error } => {
                 match key.code {
+                    KeyCode::F(2) if !*creating && vault::exists() => {
+                        self.dialog = Dialog::ConfirmReset { error: None };
+                        return true;
+                    }
                     KeyCode::Esc => keep = false,
                     KeyCode::Enter => {
                         if *creating {
@@ -542,12 +582,16 @@ impl App {
                 },
                 KeyCode::Enter => {
                     if *confirm {
-                        match self.do_send(*idx, to, amount, fee) {
-                            Ok(txid) => {
-                                *result = Some(txid);
-                                *confirm = false;
+                        if !self.network.testnet() {
+                            *error = Some("MAINNET: tekan y untuk benar-benar mengirim".into());
+                        } else {
+                            match self.do_send(*idx, to, amount, fee) {
+                                Ok(txid) => {
+                                    *result = Some(txid);
+                                    *confirm = false;
+                                }
+                                Err(e) => *error = Some(e),
                             }
-                            Err(e) => *error = Some(e),
                         }
                     } else if *field < 2 {
                         *field += 1;
@@ -562,6 +606,31 @@ impl App {
                     2 => fee.push(c),
                     _ => {}
                 },
+                _ => {}
+            },
+            Dialog::ConfirmReset { error } => match key.code {
+                KeyCode::Char('y') | KeyCode::Enter => match vault::set_aside(&vault::vault_path()) {
+                    Ok(dest) => {
+                        let name = dest
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        self.dialog = Dialog::Password {
+                            creating: true,
+                            input: String::new(),
+                            confirm: String::new(),
+                            field: 0,
+                            error: None,
+                        };
+                        self.locked = true;
+                        self.vault = Vault::default();
+                        self.pass.clear();
+                        self.toast(&format!("Vault lama dipindah ke {}; buat vault baru", name), false);
+                        return true;
+                    }
+                    Err(e) => *error = Some(e),
+                },
+                KeyCode::Char('n') | KeyCode::Esc => keep = false,
                 _ => {}
             },
             Dialog::Help => {
@@ -731,9 +800,6 @@ impl App {
     }
 
     fn do_send(&mut self, idx: usize, to: &str, amount: &str, fee: &str) -> Result<String, String> {
-        if !self.network.testnet() {
-            return Err("transaksi hanya diizinkan di testnet (tekan Ctrl+N)".into());
-        }
         let (chain, addr, secret) = self
             .vault
             .entries
@@ -754,6 +820,7 @@ impl App {
             KeyCode::Char('a') => self.activate_home(2),
             KeyCode::Char('v') => self.mode = Mode::Finder,
             KeyCode::Char('?') => self.dialog = Dialog::Help,
+            KeyCode::F(2) if vault::exists() => self.dialog = Dialog::ConfirmReset { error: None },
             KeyCode::Char('q') => self.request_quit(),
             _ => {}
         }
@@ -834,34 +901,11 @@ impl App {
                 }
             }
             KeyCode::Char('l') => {
-                use zeroize::Zeroize;
-                if let Some(h) = self.hunter.as_mut() {
-                    h.cancel();
-                }
-                if let Some((_, content)) = self.clip_clear.clone() {
-                    if clipboard_text().as_deref() == Some(content.as_str()) {
-                        copy("");
-                    }
-                }
-                self.clip_clear = None;
-                for e in self.vault.entries.iter_mut() {
-                    if let Some(s) = e.secret.as_mut() {
-                        s.zeroize();
-                    }
-                }
-                self.vault = Vault::default();
-                self.pass.zeroize();
-                self.show_secret = false;
-                self.last_found = None;
-                self.sel = 0;
-                self.locked = true;
-                self.mode = Mode::Home;
+                self.lock_now();
                 self.toast("Vault dikunci", false);
             }
             KeyCode::Char('t') => {
-                if !self.network.testnet() {
-                    self.toast("Transaksi hanya di testnet (tekan Ctrl+N untuk pindah)", true);
-                } else if let Some(e) = self.entry() {
+                if let Some(e) = self.entry() {
                     if e.secret.is_some() {
                         let (def_fee, _) = crate::tx_extra::default_fee_label(e.chain);
                         self.dialog = Dialog::Send {
@@ -1130,6 +1174,10 @@ impl App {
         spans.extend(ui::key_hint(&t, "?", "help"));
         spans.push(Span::styled(" · ", st(t.muted)));
         spans.extend(ui::key_hint(&t, "q", "quit"));
+        if self.locked && vault_exists_now() {
+            spans.push(Span::styled(" · ", st(t.muted)));
+            spans.extend(ui::key_hint(&t, "F2", "lupa password"));
+        }
         let left = Line::from(spans);
         let right = Span::styled(format!("v{}", VERSION), st(t.muted));
         let footer = Rect { x: area.x + 2, y: area.y + area.height.saturating_sub(1), width: area.width.saturating_sub(4), height: 1 };
@@ -1677,7 +1725,7 @@ impl App {
                 } else if *creating {
                     lines.push(Line::from(Span::styled("enter  lanjut   ·   tab  ganti field", st(t.muted))));
                 } else {
-                    lines.push(Line::from(Span::styled("enter  buka vault", st(t.muted))));
+                    lines.push(Line::from(Span::styled("enter  buka vault   ·   F2  lupa password", st(t.muted))));
                 }
                 put(f, Paragraph::new(lines), inner);
             }
@@ -1817,9 +1865,13 @@ impl App {
                 let (_, fee_unit) = crate::tx_extra::default_fee_label(chain);
                 let mark = |n: usize| if *field == n { Span::styled("▶ ", st(t.primary_sel)) } else { Span::styled("  ", st(t.muted)) };
                 let cur = |n: usize| if *field == n { "█" } else { "" };
+                let mainnet = !self.network.testnet();
                 let mut lines = vec![
                     Line::from(vec![
-                        Span::styled(format!("Kirim {} ({})", chain_spec(chain).title, self.network.label()), st_bold(t.primary)),
+                        Span::styled(
+                            format!("Kirim {} ({})", chain_spec(chain).title, self.network.label()),
+                            if mainnet { st_bold(t.error) } else { st_bold(t.primary) },
+                        ),
                         Span::styled("   esc batal", st(t.muted)),
                     ]),
                     Line::from(""),
@@ -1876,8 +1928,42 @@ impl App {
                         "enter lanjut/kirim · tab ganti field · khusus testnet",
                         st(t.muted),
                     )));
-                    lines.push(Line::from(Span::styled("⚠ hanya testnet — transaksi tidak bisa dibatalkan", st(t.warning))));
+                    if mainnet {
+                        lines.push(Line::from(Span::styled("⚠ MAINNET: DANA SUNGGUHAN — tidak bisa dibatalkan", st(t.error))));
+                        lines.push(Line::from(Span::styled("konfirmasi hanya dengan tombol y (bukan enter)", st(t.error))));
+                    } else {
+                        lines.push(Line::from(Span::styled("⚠ testnet — transaksi tidak bisa dibatalkan", st(t.warning))));
+                    }
                 }
+                put(f, Paragraph::new(lines), inner);
+            }
+            Dialog::ConfirmReset { error } => {
+                let w = 68u16.min(area.width.saturating_sub(2));
+                let h = 9u16.min(area.height.saturating_sub(2));
+                let r = center(area, w, h);
+                put(f, Clear, r);
+                put(f, Block::default().style(ratatui::style::Style::default().bg(bg(t.bg_raised))), r);
+                let inner = Rect { x: r.x + 3, y: r.y + 1, width: r.width.saturating_sub(6), height: r.height.saturating_sub(2) };
+                let mut lines = vec![
+                    Line::from(vec![
+                        Span::styled("Lupakan vault lama?", st_bold(t.text)),
+                        Span::styled("   esc batal", st(t.muted)),
+                    ]),
+                    Line::from(""),
+                    Line::from(Span::styled("Vault lama (dan .bak) dipindah ke vault.json.old-<waktu>.", st(t.muted))),
+                    Line::from(Span::styled("Tanpa password lama, isinya TETAP tidak bisa dibuka.", st(t.muted))),
+                    Line::from(Span::styled("App ini akan mulai dari vault baru yang kosong.", st(t.muted))),
+                    Line::from(""),
+                ];
+                if let Some(e) = error {
+                    lines.push(Line::from(Span::styled(e.clone(), st(t.error))));
+                }
+                lines.push(Line::from(vec![
+                    Span::styled("y", st(t.text)),
+                    Span::styled(" buat vault baru  ·  ", st(t.muted)),
+                    Span::styled("n/esc", st(t.text)),
+                    Span::styled(" batal", st(t.muted)),
+                ]));
                 put(f, Paragraph::new(lines), inner);
             }
             Dialog::ConfirmDelete { idx } => {
@@ -2389,7 +2475,7 @@ mod tests {
     }
 
     #[test]
-    fn send_dialog_testnet_only_all_chains() {
+    fn send_dialog_all_chains() {
         use crossterm::event::KeyCode;
         let mut a = App::new();
         a.dialog = Dialog::None;
@@ -2397,11 +2483,11 @@ mod tests {
         a.vault.entries.push(entry("btc", models::Chain::BtcB32, Kind::Wallet, Some("0101")));
         a.mode = Mode::Vault;
         a.sel = 0;
-        // di mainnet ditolak
+        // di mainnet tetap bisa dibuka (ada peringatan merah + konfirmasi y)
         a.network = models::Network::Mainnet;
         a.on_key(KeyEvent::from(KeyCode::Char('t')));
-        assert!(matches!(a.dialog, Dialog::None));
-        // di testnet diizinkan untuk BTC, ETH, SOL, TON, dll.
+        assert!(matches!(a.dialog, Dialog::Send { .. }));
+        // di testnet juga
         a.network = models::Network::Testnet;
         a.on_key(KeyEvent::from(KeyCode::Char('t')));
         assert!(matches!(a.dialog, Dialog::Send { .. }));

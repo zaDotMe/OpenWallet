@@ -205,6 +205,37 @@ pub fn load(pass: &str) -> Result<Vault, String> {
 }
 
 pub fn load_at(path: &std::path::Path, pass: &str) -> Result<Vault, String> {
+    match load_file_at(path, pass) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            // fallback ke backup otomatis
+            let bak = path.with_extension("json.bak");
+            if bak.exists() {
+                load_file_at(&bak, pass).map_err(|_| format!("{} (backup .bak juga gagal dibuka)", e))
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Pindahkan vault lama (dan .bak) ke samping supaya bisa mulai vault baru
+/// tanpa menghapus data lama. Vault lama tetap tidak bisa dibuka tanpa password-nya.
+pub fn set_aside(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let dest = path.with_file_name(format!("vault.json.old-{}", stamp));
+    std::fs::rename(path, &dest).map_err(|e| e.to_string())?;
+    let bak = path.with_extension("json.bak");
+    if bak.exists() {
+        let _ = std::fs::rename(&bak, dest.with_extension("bak"));
+    }
+    Ok(dest)
+}
+
+fn load_file_at(path: &std::path::Path, pass: &str) -> Result<Vault, String> {
     let vf = read_file_at(path)?.ok_or("vault belum ada")?;
     if vf.version > 2 {
         return Err(format!("vault versi {} belum didukung", vf.version));
@@ -288,5 +319,32 @@ mod tests {
         assert!(save_at(&path2, &Vault::default(), "").is_err());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         let _ = std::fs::remove_dir_all(path2.parent().unwrap());
+    }
+
+    #[test]
+    fn bak_fallback_and_set_aside() {
+        let path = tmp_path("bak");
+        let mut v = Vault::default();
+        v.entries.push(Entry {
+            kind: Kind::Wallet,
+            name: "versi1".into(),
+            chain: Chain::BtcB32,
+            address: "bc1qexample".into(),
+            secret: Some("deadbeef".into()),
+            note: String::new(),
+        });
+        save_at(&path, &v, "password-123").unwrap();
+        v.entries[0].name = "versi2".into();
+        save_at(&path, &v, "password-123").unwrap();
+        assert!(path.with_extension("json.bak").exists());
+        // file utama korup -> fallback ke .bak
+        std::fs::write(&path, b"{rusak").unwrap();
+        let loaded = load_at(&path, "password-123").unwrap();
+        assert_eq!(loaded.entries[0].name, "versi1");
+        // set aside: vault lama dipindah, file utama hilang
+        let moved = set_aside(&path).unwrap();
+        assert!(moved.exists());
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
