@@ -67,7 +67,7 @@ Hanya di testnet/signet. `t` di vault → isi tujuan, jumlah, fee → **Enter** 
 BTC · ETH Sepolia · SOL Devnet · Gram/TON · TRX Nile · LTC · DOGE
 
 > [!WARNING]
-> Mainnet diblokir by design. Aplikasi ini belum diaudit - jangan simpan dana besar.
+> Mainnet diizinkan dengan banner merah + konfirmasi `y` (Enter tidak cukup). Tetap: aplikasi ini belum diaudit - uji dulu dengan nominal kecil.
 
 ## ✨ Vanity address
 
@@ -96,6 +96,8 @@ BTC · ETH Sepolia · SOL Devnet · Gram/TON · TRX Nile · LTC · DOGE
 | `l` | kunci vault |
 | `d` | hapus wallet (`y` = ya) |
 | `ctrl+n` | ganti jaringan |
+| `F2` | lupa password: pindahkan vault lama, buat baru |
+| `ctrl+m` | mode mnemonic |
 | `ctrl+m` | mode mnemonic |
 | `ctrl+k` | buat notebook Colab |
 | `ctrl+t` | ganti tema |
@@ -109,6 +111,8 @@ BTC · ETH Sepolia · SOL Devnet · Gram/TON · TRX Nile · LTC · DOGE
 - Vault: `~/.ocw/vault.json` (Argon2id + XChaCha20-Poly1305, AAD mengikat metadata entry).
 - Backup otomatis: `vault.json.bak` (ciphertext versi sebelumnya).
 - Secret di clipboard dibersihkan otomatis setelah 30 detik (best effort).
+- Auto-lock setelah 5 menit tanpa aktivitas.
+- Lupa password: `F2` memindahkan vault lama ke `vault.json.old-<waktu>` lalu membuat vault baru; vault lama tetap tidak bisa dibuka tanpa password-nya.
 - Kunci yang pernah muncul di chat/log harus dianggap bocor.
 - Binary Windows belum di-code-sign.
 
