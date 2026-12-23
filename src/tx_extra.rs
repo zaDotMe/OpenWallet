@@ -589,9 +589,9 @@ pub fn send_eth_nft(
 }
 
 fn eth_rpc(net: Network, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
-    let url = if net.testnet() { SEPOLIA_RPC } else { MAINNET_RPC };
+    let url = crate::models::endpoint("OCW_ETH_RPC", if net.testnet() { SEPOLIA_RPC } else { MAINNET_RPC });
     let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-    let resp = http_post_json(url, &body)?;
+    let resp = http_post_json(&url, &body)?;
     if let Some(err) = resp.get("error") {
         return Err(format!("RPC ETH error: {}", err));
     }
@@ -682,9 +682,9 @@ pub fn build_sol_transfer(seed: &[u8; 32], to_b58: &str, lamports: u64, blockhas
 }
 
 fn sol_rpc(net: Network, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
-    let url = if net.testnet() { SOL_DEVNET_RPC } else { SOL_MAINNET_RPC };
+    let url = crate::models::endpoint("OCW_SOL_RPC", if net.testnet() { SOL_DEVNET_RPC } else { SOL_MAINNET_RPC });
     let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-    let resp = http_post_json(url, &body)?;
+    let resp = http_post_json(&url, &body)?;
     if let Some(err) = resp.get("error") {
         return Err(format!("RPC SOL error: {}", err));
     }
@@ -726,7 +726,7 @@ pub fn sign_tron_txid(k: &[u8; 32], txid_hex: &str) -> Result<String, String> {
 }
 
 fn send_trx(k: &[u8; 32], from: &str, to: &str, sun: u64, net: Network) -> Result<String, String> {
-    let base = if net.testnet() { TRON_NILE } else { TRON_MAINNET };
+    let base = crate::models::endpoint("OCW_TRON_API", if net.testnet() { TRON_NILE } else { TRON_MAINNET });
     let req = serde_json::json!({
         "owner_address": from,
         "to_address": to,
@@ -1194,7 +1194,7 @@ fn ton_parse_friendly(addr: &str) -> Result<(i8, [u8; 32], bool, bool), String> 
 }
 
 fn ton_get_seqno(addr: &str, net: Network) -> Result<u32, String> {
-    let base = if net.testnet() { TON_TESTNET } else { TON_MAINNET };
+    let base = crate::models::endpoint("OCW_TON_API", if net.testnet() { TON_TESTNET } else { TON_MAINNET });
     let url = format!("{}/runGetMethod?address={}&method=seqno", base, addr);
     let txt = match http_get(&url) {
         Ok(t) => t,
@@ -1384,7 +1384,7 @@ fn send_ton(chain: Chain, seed: &[u8; 32], from: &str, to: &str, nanotons: u64, 
         Chain::Ton => build_ton_v5_external(seed, from, to, nanotons, seqno, now + 120)?,
         _ => build_ton_v4_external(seed, from, to, nanotons, seqno, now + 120)?,
     };
-    let base = if net.testnet() { TON_TESTNET } else { TON_MAINNET };
+    let base = crate::models::endpoint("OCW_TON_API", if net.testnet() { TON_TESTNET } else { TON_MAINNET });
     let resp = http_post_json(
         &format!("{}/sendBocReturnHash", base),
         &serde_json::json!({ "boc": boc }),

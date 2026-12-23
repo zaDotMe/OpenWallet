@@ -117,12 +117,13 @@ pub fn effective_network(addr: &str, selected: Network) -> Network {
     }
 }
 
-fn esplora(net: Network) -> &'static str {
-    match net {
+fn esplora(net: Network) -> String {
+    let default = match net {
         Network::Mainnet => "https://mempool.space/api",
         Network::Testnet => "https://mempool.space/testnet4/api",
         Network::Signet => "https://mempool.space/signet/api",
-    }
+    };
+    crate::models::endpoint("OCW_BTC_ESPLORA", default)
 }
 
 #[allow(dead_code)]

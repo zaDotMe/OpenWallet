@@ -1331,7 +1331,7 @@ impl App {
             put(f, Paragraph::new(logo), r);
         }
         let sub = Line::from(vec![
-            Span::styled("wallet yang kamu pegang sendiri", st(t.muted)),
+            Span::styled("wallet open-source yang kamu pegang sendiri", st(t.muted)),
         ]);
         put(f, Paragraph::new(sub).alignment(Alignment::Center), chunks[3]);
         // menu aksi
@@ -2151,8 +2151,8 @@ impl App {
                         st(t.muted),
                     )));
                     if mainnet {
-                        lines.push(Line::from(Span::styled("⚠ MAINNET: DANA SUNGGUHAN — tidak bisa dibatalkan", st(t.error))));
-                        lines.push(Line::from(Span::styled("konfirmasi hanya dengan tombol y (bukan enter)", st(t.error))));
+                        lines.push(Line::from(Span::styled("⚠ MAINNET - jaringan asli (bukan uji coba)", st(t.error))));
+                        lines.push(Line::from(Span::styled("periksa address & jumlah · konfirmasi dengan y (bukan enter)", st(t.error))));
                     } else {
                         lines.push(Line::from(Span::styled("⚠ testnet — transaksi tidak bisa dibatalkan", st(t.warning))));
                     }

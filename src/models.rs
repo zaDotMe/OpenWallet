@@ -133,6 +133,15 @@ pub fn chain_spec(c: Chain) -> &'static ChainSpec {
     CHAINS.iter().find(|s| s.id == c).unwrap_or(&CHAINS[0])
 }
 
+/// Endpoint publik default, bisa di-override lewat env var agar user bisa
+/// memakai node/proxy sendiri (tidak terikat satu provider).
+pub fn endpoint(env: &str, default: &str) -> String {
+    std::env::var(env)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
 pub fn all_chains() -> &'static [ChainSpec] {
     CHAINS
 }

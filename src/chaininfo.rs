@@ -76,11 +76,14 @@ pub fn fetch(chain: Chain, addr: &str, net: Network) -> WalletInfo {
 }
 
 fn btc(addr: &str, net: Network) -> Result<WalletInfo, String> {
-    let base = match crate::tx::effective_network(addr, net) {
-        Network::Mainnet => "https://mempool.space/api",
-        Network::Testnet => "https://mempool.space/testnet4/api",
-        Network::Signet => "https://mempool.space/signet/api",
-    };
+    let base = crate::models::endpoint(
+        "OCW_BTC_ESPLORA",
+        match crate::tx::effective_network(addr, net) {
+            Network::Mainnet => "https://mempool.space/api",
+            Network::Testnet => "https://mempool.space/testnet4/api",
+            Network::Signet => "https://mempool.space/signet/api",
+        },
+    );
     let a = get_json(&format!("{}/address/{}", base, addr))?;
     let funded = a["chain_stats"]["funded_txo_sum"].as_u64().unwrap_or(0) as u128;
     let spent = a["chain_stats"]["spent_txo_sum"].as_u64().unwrap_or(0) as u128;
@@ -120,12 +123,15 @@ fn btc(addr: &str, net: Network) -> Result<WalletInfo, String> {
 }
 
 fn eth_rpc(net: Network, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
-    let url = match net {
-        Network::Mainnet => "https://ethereum-rpc.publicnode.com",
-        _ => "https://ethereum-sepolia-rpc.publicnode.com",
-    };
+    let url = crate::models::endpoint(
+        "OCW_ETH_RPC",
+        match net {
+            Network::Mainnet => "https://ethereum-rpc.publicnode.com",
+            _ => "https://ethereum-sepolia-rpc.publicnode.com",
+        },
+    );
     let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-    let v = post_json(url, &body)?;
+    let v = post_json(&url, &body)?;
     v.get("result").cloned().ok_or_else(|| format!("RPC error: {}", v))
 }
 
@@ -159,12 +165,15 @@ fn eth(addr: &str, net: Network) -> Result<WalletInfo, String> {
 const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
 fn sol_rpc(net: Network, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
-    let url = match net {
-        Network::Mainnet => "https://api.mainnet-beta.solana.com",
-        _ => "https://api.devnet.solana.com",
-    };
+    let url = crate::models::endpoint(
+        "OCW_SOL_RPC",
+        match net {
+            Network::Mainnet => "https://api.mainnet-beta.solana.com",
+            _ => "https://api.devnet.solana.com",
+        },
+    );
     let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-    let v = post_json(url, &body)?;
+    let v = post_json(&url, &body)?;
     if let Some(err) = v.get("error") {
         return Err(format!("RPC error: {}", err));
     }
@@ -206,7 +215,10 @@ fn sol(addr: &str, net: Network) -> Result<WalletInfo, String> {
 }
 
 fn ton(addr: &str, net: Network) -> Result<WalletInfo, String> {
-    let base = if net.testnet() { "https://testnet.tonapi.io/v2" } else { "https://tonapi.io/v2" };
+    let base = crate::models::endpoint(
+        "OCW_TON_API",
+        if net.testnet() { "https://testnet.tonapi.io/v2" } else { "https://tonapi.io/v2" },
+    );
     let acc = get_json(&format!("{}/accounts/{}", base, addr))?;
     let mut info = WalletInfo::default();
     let nano = acc["balance"].as_u64().unwrap_or(0) as u128;
@@ -233,7 +245,10 @@ fn ton(addr: &str, net: Network) -> Result<WalletInfo, String> {
 }
 
 fn trx(addr: &str, net: Network) -> Result<WalletInfo, String> {
-    let base = if net.testnet() { "https://nile.trongrid.io" } else { "https://api.trongrid.io" };
+    let base = crate::models::endpoint(
+        "OCW_TRON_API",
+        if net.testnet() { "https://nile.trongrid.io" } else { "https://api.trongrid.io" },
+    );
     let acc = get_json(&format!("{}/v1/accounts/{}", base, addr))?;
     let mut info = WalletInfo::default();
     let sun = acc["data"][0]["balance"].as_u64().unwrap_or(0) as u128;
